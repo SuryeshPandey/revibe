@@ -1,0 +1,10 @@
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Curated-out PDFs (reversible local archive, not for the repo)
+data/admission/pdfs/_dropped/
