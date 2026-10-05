@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""
+Embedding-similarity routing signal for the Revibe orchestrator.
+
+Each registry domain gets a "domain embedding" (its description + examples,
+embedded once with text-embedding-3-small and cached in memory). A question
+is embedded once and compared (cosine) against every domain, giving an
+LLM-independent view of where it belongs. The orchestrator fuses this with
+the LLM router's self-reported confidence.
+"""
+
+import math
+
+from domains import DOMAINS
+
+_domain_embeddings = None  # key -> vector, built on first use
+
+
+def _embed(client, deployment: str, text: str):
+    return client.embeddings.create(model=deployment, input=text).data[0].embedding
+
+
+def _cosine(a, b) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    norm = math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+    return dot / norm if norm else 0.0
+
+
+def domain_similarities(question: str, client, deployment: str) -> dict:
+    """Cosine similarity of the question to every domain, {key: sim}.
+
+    Raises the openai SDK's errors on API failure; callers decide fallback.
+    """
+    global _domain_embeddings
+    if _domain_embeddings is None:
+        _domain_embeddings = {}
+        for d in DOMAINS:
+            profile = (f"{d['display_name']}. {d['description']} "
+                       "Example questions: " + " | ".join(d["examples"]))
+            _domain_embeddings[d["key"]] = _embed(client, deployment, profile)
+    q_emb = _embed(client, deployment, question)
+    return {key: _cosine(q_emb, emb)
+            for key, emb in _domain_embeddings.items()}

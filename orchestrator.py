@@ -31,10 +31,30 @@ ROUTE_THRESHOLD = 0.70     # >= : call the specialist
 CLARIFY_THRESHOLD = 0.45   # >= (but < ROUTE): ask a clarifying question
 OPENAI_API_VERSION = "2024-10-21"
 
+# Confidence fusion: fused = LLM_WEIGHT*llm_conf + SIM_WEIGHT*normalized_sim.
+# Similarity is normalized on a FIXED scale (not per-query min-max, which
+# would inflate off-topic questions whose best match is still weak):
+# cosine SIM_FLOOR maps to 0.0 and SIM_CEIL to 1.0, clipped.
+# Tuned via eval_routing.py: paraphrased in-domain questions score raw
+# cosine ~0.35-0.45 against the domain profiles (near-verbatim registry
+# examples ~0.6), so the ceiling sits at 0.50; and the LLM carries more
+# weight because the embedding signal is a sanity check, not the primary
+# classifier (0.5/0.5 demoted correct, embedding-AGREEING routes).
+FUSE_LLM_WEIGHT = 0.7
+FUSE_SIM_WEIGHT = 0.3
+SIM_FLOOR = 0.15
+SIM_CEIL = 0.50
+# When the embedding's top domain disagrees with the router's choice
+# (tolerantly: with the chosen domain, candidates and multi_domains), the
+# fused confidence is multiplied by this penalty — disagreement is where
+# mis-routes hide, so it drags borderline cases into CLARIFY.
+DISAGREEMENT_PENALTY = 0.85
+
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
     "AZURE_OPENAI_KEY",
     "AZURE_OPENAI_CHAT_DEPLOYMENT",
+    "AZURE_OPENAI_EMBED_DEPLOYMENT",
 ]
 
 _env = None
@@ -202,11 +222,51 @@ def _domain_overview() -> str:
                      for d in DOMAINS)
 
 
+def _fuse(question: str, routing: dict):
+    """Fuse LLM confidence with the embedding-similarity signal.
+
+    Returns (fused_confidence, top_sim_raw, note). On an embedding API
+    error, falls back to the raw LLM confidence (note says so).
+    """
+    from openai import OpenAIError
+    from routing_confidence import domain_similarities
+
+    llm_conf = routing["confidence"]
+    chosen = routing["domain"]
+    if not get_domain(chosen):
+        return llm_conf, None, ""  # "none"/invalid: nothing to fuse against
+
+    try:
+        sims = domain_similarities(
+            question, _openai(), _load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+    except OpenAIError as exc:
+        print(f"[openai error during similarity: {type(exc).__name__}]",
+              file=sys.stderr)
+        return llm_conf, None, "sim signal unavailable; using LLM conf only"
+
+    sim_top = max(sims, key=sims.get)
+    raw = sims[chosen]
+    norm = max(0.0, min(1.0, (raw - SIM_FLOOR) / (SIM_CEIL - SIM_FLOOR)))
+    fused = FUSE_LLM_WEIGHT * llm_conf + FUSE_SIM_WEIGHT * norm
+
+    agree_set = {chosen, *routing["candidates"], *routing["multi_domains"]}
+    note = f"sim({chosen})={raw:.2f}, top-sim={sim_top}"
+    if sim_top not in agree_set:
+        fused *= DISAGREEMENT_PENALTY
+        note += (f" — DISAGREEMENT: embedding favors '{sim_top}' "
+                 f"({sims[sim_top]:.2f}); penalty applied")
+    return fused, raw, note
+
+
 def answer(question: str) -> dict:
-    """Route a question through the three-band policy."""
+    """Route a question through the band policy, on fused confidence."""
     routing = classify(question)
     domain = get_domain(routing["domain"])
-    conf = routing["confidence"]
+    llm_conf = routing["confidence"]
+
+    conf, top_sim, fuse_note = _fuse(question, routing)
+    if fuse_note:
+        routing["reason"] += f" [{fuse_note}]"
 
     candidates = routing["candidates"]
     multi = routing["multi_domains"]
@@ -231,6 +291,8 @@ def answer(question: str) -> dict:
             "route_reason": routing["reason"],
             "candidates": [],
             "multi_domains": multi,
+            "llm_confidence": llm_conf,
+            "top_sim": top_sim,
         }
 
     if domain and conf >= ROUTE_THRESHOLD:
@@ -243,6 +305,8 @@ def answer(question: str) -> dict:
             "route_reason": routing["reason"],
             "candidates": candidates,
             "multi_domains": multi,
+            "llm_confidence": llm_conf,
+            "top_sim": top_sim,
         }
 
     if domain and conf >= CLARIFY_THRESHOLD:
@@ -263,6 +327,8 @@ def answer(question: str) -> dict:
             "route_reason": routing["reason"],
             "candidates": candidates,
             "multi_domains": multi,
+            "llm_confidence": llm_conf,
+            "top_sim": top_sim,
         }
 
     return {
@@ -278,6 +344,8 @@ def answer(question: str) -> dict:
         "route_reason": routing["reason"],
         "candidates": candidates,
         "multi_domains": multi,
+        "llm_confidence": llm_conf,
+        "top_sim": top_sim,
     }
 
 
