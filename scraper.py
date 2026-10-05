@@ -112,9 +112,29 @@ def collapse_blank_lines(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", joined).strip() + "\n"
 
 
+# Images: markdownify emits ![alt](src). Meaningful alt text is kept as
+# plain readable text ("[image: <alt>]") so logo-carried information — e.g.
+# recruiter/company names on the placements page — isn't lost to retrieval.
+# Conservative: empty or decorative alts (icon/logo/banner/digits) are
+# dropped entirely, which also removes bare image-URL noise from chunks.
+IMG_MD_RE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
+DECORATIVE_ALT_RE = re.compile(
+    r"^(?:icon|img|image|logo|banner|spacer|arrow|bullet|photo|picture"
+    r"|[\W\d_]*)$", re.I)
+
+
+def _render_image_alts(md: str) -> str:
+    def repl(match):
+        alt = match.group(1).strip()
+        if DECORATIVE_ALT_RE.fullmatch(alt):
+            return ""
+        return f"[image: {alt}]"
+    return IMG_MD_RE.sub(repl, md)
+
+
 def to_markdown(html: str) -> str:
     md = md_convert(html, heading_style="ATX", strip=["script", "style"])
-    return collapse_blank_lines(md)
+    return collapse_blank_lines(_render_image_alts(md))
 
 
 # Markdown link: [text](target)  — target may include a "title" suffix.
