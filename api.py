@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""
+FastAPI backend exposing the Revibe orchestrator over HTTP.
+
+Run:  uvicorn api:app --reload --port 8000
+
+All Azure keys stay server-side (loaded from .env by the orchestrator and
+specialists); no secret is ever included in a response. Errors return a
+generic 500 body — no stack traces or internals to the client.
+"""
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+import orchestrator
+
+# --------------------------------------------------------------------------- #
+# CONFIG                                                                       #
+# --------------------------------------------------------------------------- #
+
+ALLOWED_ORIGINS = [
+    "http://localhost:5173",   # Vite / Lovable default
+    "http://localhost:3000",
+    "http://localhost:8080",
+]
+
+app = FastAPI(title="Revibe API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.post("/ask")
+def ask(req: AskRequest):
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="question is empty")
+    try:
+        result = orchestrator.answer(question)
+    except Exception as exc:
+        # Log server-side; never leak internals or secrets to the client.
+        print(f"[/ask error] {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "internal error answering the "
+                                             "question; please try again"})
+    return {
+        "answer": result["answer"],
+        "specialist": result["specialist"],
+        "confidence": result["confidence"],
+        "sources": result["sources"],
+        "candidates": result.get("candidates", []),
+        "multi_domains": result.get("multi_domains", []),
+        "route_reason": result.get("route_reason", ""),
+    }

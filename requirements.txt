@@ -16,3 +16,9 @@ pypdf>=4.0
 # OCR for scanned PDFs via Azure Document Intelligence (ocr_pdf.py)
 #   pip install azure-ai-documentintelligence
 azure-ai-documentintelligence>=1.0
+
+# HTTP API for the frontend (api.py)
+#   pip install fastapi uvicorn
+#   run: uvicorn api:app --reload --port 8000
+fastapi>=0.110
+uvicorn>=0.29
