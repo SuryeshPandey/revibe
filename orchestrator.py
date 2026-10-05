@@ -30,6 +30,9 @@ from domains import DOMAINS, get_domain
 ROUTE_THRESHOLD = 0.70     # >= : call the specialist
 CLARIFY_THRESHOLD = 0.45   # >= (but < ROUTE): ask a clarifying question
 OPENAI_API_VERSION = "2024-10-21"
+ROUTER_SEED = 42           # best-effort determinism: temp=0 alone is not
+                           # deterministic on Azure; borderline questions
+                           # were flipping bands across identical runs
 
 # Confidence fusion: fused = LLM_WEIGHT*llm_conf + SIM_WEIGHT*normalized_sim.
 # Similarity is normalized on a FIXED scale (not per-query min-max, which
@@ -49,6 +52,16 @@ SIM_CEIL = 0.50
 # fused confidence is multiplied by this penalty — disagreement is where
 # mis-routes hide, so it drags borderline cases into CLARIFY.
 DISAGREEMENT_PENALTY = 0.85
+# Agreement floor: similarity MAGNITUDE is uninformative for queries built
+# around unknown proper nouns ("Who is <student>?" scores cosine ~0.2 even
+# though the embedding's TOP domain agrees with the router). When both
+# signals pick the same domain AND the router is highly confident AND the
+# question looks like a proper-noun/person query (_looks_like_person_query;
+# that scoping keeps topic-vague questions like "tell me about hostels"
+# subject to the normal drag -> CLARIFY), fused is floored just below the
+# router's confidence. The disagreement penalty stays global.
+AGREEMENT_FLOOR_LLM_CONF = 0.85
+AGREEMENT_FLOOR_MARGIN = 0.10   # fused >= llm_conf - this margin
 
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
@@ -163,24 +176,35 @@ def _parse_routing(raw: str) -> dict:
 
 
 def classify(question: str) -> dict:
-    """LLM classification of a question -> {domain, confidence, reason}."""
+    """LLM classification of a question -> {domain, confidence, reason}.
+
+    One retry on transient API errors (rate limits etc.); a repeat failure
+    falls back to "none"/0.0, which the band policy turns into GENERAL.
+    """
+    import time
     from openai import OpenAIError
-    try:
-        completion = _openai().chat.completions.create(
-            model=_load_env()["AZURE_OPENAI_CHAT_DEPLOYMENT"],
-            temperature=0,
-            messages=[
-                {"role": "system", "content": _routing_prompt()},
-                {"role": "user", "content": question},
-            ],
-        )
-        return _parse_routing(completion.choices[0].message.content or "")
-    except OpenAIError as exc:
-        print(f"[openai error during routing: {type(exc).__name__}]",
-              file=sys.stderr)
-        return {"domain": "none", "candidates": [], "multi_domains": [],
-                "confidence": 0.0,
-                "reason": f"router API error: {type(exc).__name__}"}
+    last_exc = None
+    for attempt in range(2):
+        try:
+            completion = _openai().chat.completions.create(
+                model=_load_env()["AZURE_OPENAI_CHAT_DEPLOYMENT"],
+                temperature=0,
+                seed=ROUTER_SEED,
+                messages=[
+                    {"role": "system", "content": _routing_prompt()},
+                    {"role": "user", "content": question},
+                ],
+            )
+            return _parse_routing(completion.choices[0].message.content or "")
+        except OpenAIError as exc:
+            last_exc = exc
+            print(f"[openai error during routing "
+                  f"(attempt {attempt + 1}): {type(exc).__name__}]",
+                  file=sys.stderr)
+            time.sleep(1.5)
+    return {"domain": "none", "candidates": [], "multi_domains": [],
+            "confidence": 0.0,
+            "reason": f"router API error: {type(last_exc).__name__}"}
 
 
 def _merge_answers(question: str, parts) -> str:
@@ -222,6 +246,72 @@ def _domain_overview() -> str:
                      for d in DOMAINS)
 
 
+# --------------------------------------------------------------------------- #
+# Proper-noun / person-query detection (scopes the agreement floor)            #
+# --------------------------------------------------------------------------- #
+
+_vocab_cache = None
+
+_STOPWORDS = {
+    "the", "a", "an", "me", "my", "i", "is", "are", "was", "were", "who",
+    "whom", "what", "when", "where", "which", "how", "tell", "about", "of",
+    "for", "at", "in", "on", "to", "and", "or", "do", "does", "did", "get",
+    "got", "please", "you", "can", "could", "their", "his", "her", "s",
+}
+
+
+def _domain_vocab() -> set:
+    """All words appearing in the registry (descriptions, examples, names)."""
+    global _vocab_cache
+    if _vocab_cache is None:
+        words = set()
+        for d in DOMAINS:
+            text = " ".join(
+                [d["display_name"], d["description"], *d["examples"]])
+            words.update(re.findall(r"[a-z]+", text.lower()))
+        _vocab_cache = words
+    return _vocab_cache
+
+
+def _in_vocab(token: str) -> bool:
+    vocab = _domain_vocab()
+    return (token in vocab or token.rstrip("s") in vocab
+            or token + "s" in vocab)
+
+
+def _looks_like_person_query(question: str) -> bool:
+    """Conservative: does the question revolve around a proper noun/name?
+
+    True when (a) it has 2+ consecutive Capitalized words, (b) it matches
+    "who is X"/"tell me about X" with a multi-token X whose words are
+    mostly OUTSIDE the registry vocabulary (users type lowercase names), or
+    (c) it is short and dominated by out-of-vocabulary tokens. Topic words
+    ("hostels", "fees") live in the registry vocabulary, so topic-vague
+    questions stay False and keep the normal similarity drag.
+    """
+    q = question.strip()
+    # (a) "Anirban Roy Mukherjee" style capitalization
+    if re.search(r"\b[A-Z][a-z]+\s+[A-Z][a-z]+", q):
+        return True
+    toks_of = lambda s: [t for t in re.findall(r"[a-z]+", s.lower())
+                         if t not in _STOPWORDS]
+    # (b) who-is / tell-me-about pattern with an OOV multi-token subject
+    m = re.match(r"(?i)^(?:who\s+is|tell\s+me\s+about|about)\s+(.+?)\??$", q)
+    if m:
+        subject = toks_of(m.group(1))
+        if len(subject) >= 2:
+            oov = [t for t in subject if not _in_vocab(t)]
+            if len(oov) / len(subject) >= 0.5:
+                return True
+    # (c) short query dominated by tokens the registry has never seen
+    content = toks_of(q)
+    if len(content) >= 2 and len(re.findall(r"[a-z]+", q.lower())) <= 8:
+        oov = [t for t in content if not _in_vocab(t)]
+        if len(oov) >= 2 and len(oov) / len(content) >= 0.6:
+            return True
+    return False
+
+
 def _fuse(question: str, routing: dict):
     """Fuse LLM confidence with the embedding-similarity signal.
 
@@ -255,6 +345,12 @@ def _fuse(question: str, routing: dict):
         fused *= DISAGREEMENT_PENALTY
         note += (f" — DISAGREEMENT: embedding favors '{sim_top}' "
                  f"({sims[sim_top]:.2f}); penalty applied")
+    elif (sim_top == chosen and llm_conf >= AGREEMENT_FLOOR_LLM_CONF
+          and _looks_like_person_query(question)):
+        floored = llm_conf - AGREEMENT_FLOOR_MARGIN
+        if floored > fused:
+            fused = floored
+            note += " — agreement floor applied (low-sim proper-noun query)"
     return fused, raw, note
 
 

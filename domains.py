@@ -40,13 +40,19 @@ DOMAINS = [
             "Placements and placement statistics, salary packages/CTC, "
             "recruiters and companies, internships and internship "
             "opportunities, career counselling, and the Bennett finishing "
-            "school."
+            "school. Also questions about specific placed students BY NAME "
+            "and their achievements: 'who is <person>' or 'tell me about "
+            "<person>' queries where the person is (or may be) a student — "
+            "their placement company, package, or spotlight story. A bare "
+            "person-name question about a student belongs here."
         ),
+        # The two name examples use ILLUSTRATIVE generic names (not real
+        # students) so name-shaped queries embed close to this profile.
         "examples": [
             "What is the highest placement package?",
             "Which companies recruit at Bennett?",
-            "How does the finishing school prepare students?",
-            "What were the placement stats for MBA?",
+            "Who is Priya Sharma and where was she placed?",
+            "Tell me about Rahul Verma's placement package",
         ],
         "answer_fn": careers_agent.answer_question,
     },
