@@ -80,47 +80,63 @@ def _routing_prompt() -> str:
         lines.append(f"  covers: {d['description']}")
         lines.append("  examples: " + " | ".join(d["examples"]))
     lines.append(
-        "\nClassify the user's question. Distinguish THREE situations:\n"
+        "\nClassify the user's question. Distinguish FOUR situations:\n"
         "1. The question clearly maps to ONE domain, even if details like "
         "the program or year are unspecified (e.g. \"tell me about fees\" "
         "is clearly the admission domain). Then: domain=<that key>, "
-        "candidates=[<that key>], confidence HIGH (0.75-0.95). Detail-"
-        "vagueness alone must NOT lower confidence; the specialists handle "
-        "it.\n"
+        "candidates=[<that key>], multi_domains=[], confidence HIGH "
+        "(0.75-0.95). Detail-vagueness alone must NOT lower confidence; "
+        "the specialists handle it.\n"
         "2. The question is plausibly about university matters but is "
         "domain-AMBIGUOUS - it could fit MORE THAN ONE domain and you "
         "cannot tell which (e.g. \"what are the requirements?\" could mean "
         "admission eligibility or academic/scholarship criteria). Then: "
         "domain=<your best guess>, candidates=[the 2-3 plausible domain "
-        "keys], confidence MEDIUM (0.5-0.65).\n"
-        "3. The question is clearly out of scope (weather, sports, "
+        "keys], multi_domains=[], confidence MEDIUM (0.5-0.65).\n"
+        "3. The question GENUINELY NEEDS MORE THAN ONE domain to answer "
+        "fully - it contains distinct sub-questions across domains (e.g. "
+        "\"what is the fee AND what scholarships can reduce it\", "
+        "\"placement stats AND the CSE fee\"). Then: domain=<the first "
+        "needed key>, candidates=[], multi_domains=[the 2 (max 3) domain "
+        "keys needed], confidence HIGH (>=0.70). BE CONSERVATIVE: set "
+        "multi_domains ONLY when there are genuinely separate information "
+        "needs across domains. A single topic that merely touches two "
+        "areas (e.g. \"what CGPA to keep my scholarship\" is ONE academics "
+        "question) is situation 1, with multi_domains=[].\n"
+        "4. The question is clearly out of scope (weather, sports, "
         "chit-chat, anything outside university matters). Then: "
-        "domain=\"none\", candidates=[], confidence LOW (<=0.3).\n"
+        "domain=\"none\", candidates=[], multi_domains=[], confidence LOW "
+        "(<=0.3).\n"
         "Respond with STRICT JSON ONLY, no other text:\n"
         '{"domain": "<key or none>", "candidates": ["<key>", ...], '
-        '"confidence": <0.0-1.0>, "reason": "<one short sentence>"}')
+        '"multi_domains": ["<key>", ...], "confidence": <0.0-1.0>, '
+        '"reason": "<one short sentence>"}')
     return "\n".join(lines)
 
 
 def _parse_routing(raw: str) -> dict:
     """Extract the routing JSON even if stray text surrounds it."""
+    def _valid_keys(value):
+        if not isinstance(value, list):
+            return []
+        keys = [str(v).lower().strip() for v in value]
+        return [k for k in dict.fromkeys(keys) if get_domain(k)]
+
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
-        return {"domain": "none", "candidates": [], "confidence": 0.0,
+        return {"domain": "none", "candidates": [], "multi_domains": [],
+                "confidence": 0.0,
                 "reason": f"unparseable router output: {raw[:80]!r}"}
     try:
         data = json.loads(m.group(0))
     except json.JSONDecodeError:
-        return {"domain": "none", "candidates": [], "confidence": 0.0,
+        return {"domain": "none", "candidates": [], "multi_domains": [],
+                "confidence": 0.0,
                 "reason": f"invalid router JSON: {raw[:80]!r}"}
-    raw_candidates = data.get("candidates", [])
-    if not isinstance(raw_candidates, list):
-        raw_candidates = []
-    candidates = [str(c).lower().strip() for c in raw_candidates
-                  if get_domain(str(c).lower().strip())]
     return {
         "domain": str(data.get("domain", "none")).lower().strip(),
-        "candidates": candidates,
+        "candidates": _valid_keys(data.get("candidates", [])),
+        "multi_domains": _valid_keys(data.get("multi_domains", []))[:3],
         "confidence": max(0.0, min(1.0, float(data.get("confidence", 0.0)))),
         "reason": str(data.get("reason", "")),
     }
@@ -142,8 +158,43 @@ def classify(question: str) -> dict:
     except OpenAIError as exc:
         print(f"[openai error during routing: {type(exc).__name__}]",
               file=sys.stderr)
-        return {"domain": "none", "candidates": [], "confidence": 0.0,
+        return {"domain": "none", "candidates": [], "multi_domains": [],
+                "confidence": 0.0,
                 "reason": f"router API error: {type(exc).__name__}"}
+
+
+def _merge_answers(question: str, parts) -> str:
+    """Merge labeled specialist answers into one grounded response.
+
+    parts: [(display_name, answer_text)]. On a merge-API error, falls back
+    to the labeled answers concatenated — still fully grounded.
+    """
+    from openai import OpenAIError
+    labeled = "\n\n".join(
+        f"### {name}\n{text}" for name, text in parts)
+    merge_system = (
+        "Combine these grounded answers into one coherent response "
+        "addressing all parts of the user's question. Keep all facts and "
+        "figures exactly as given. Do NOT add any information not in the "
+        "provided answers. Preserve citations. If one of the answers says "
+        "no information was found for its part, state that honestly."
+    )
+    try:
+        completion = _openai().chat.completions.create(
+            model=_load_env()["AZURE_OPENAI_CHAT_DEPLOYMENT"],
+            temperature=0,
+            messages=[
+                {"role": "system", "content": merge_system},
+                {"role": "user",
+                 "content": (f"User's question: {question}\n\n"
+                             f"Specialist answers:\n{labeled}")},
+            ],
+        )
+        return completion.choices[0].message.content or labeled
+    except OpenAIError as exc:
+        print(f"[openai error during merge: {type(exc).__name__}]",
+              file=sys.stderr)
+        return labeled
 
 
 def _domain_overview() -> str:
@@ -158,6 +209,29 @@ def answer(question: str) -> dict:
     conf = routing["confidence"]
 
     candidates = routing["candidates"]
+    multi = routing["multi_domains"]
+
+    # FAN-OUT: the question needs several domains. Each specialist gets the
+    # ORIGINAL question (their domain-scoped retrieval naturally answers
+    # their part; router-generated sub-questions were skipped as needless
+    # contract complexity). Calls run sequentially, then one grounded merge.
+    if len(multi) >= 2 and conf >= ROUTE_THRESHOLD:
+        parts, sources = [], []
+        for key in multi:
+            d = get_domain(key)
+            result = d["answer_fn"](question)
+            parts.append((d["display_name"], result["answer"]))
+            sources.extend(result.get("sources", []))
+        names = [get_domain(k)["display_name"] for k in multi]
+        return {
+            "answer": _merge_answers(question, parts),
+            "specialist": "Multi: " + " + ".join(names),
+            "confidence": conf,
+            "sources": list(dict.fromkeys(sources)),
+            "route_reason": routing["reason"],
+            "candidates": [],
+            "multi_domains": multi,
+        }
 
     if domain and conf >= ROUTE_THRESHOLD:
         result = domain["answer_fn"](question)
@@ -168,6 +242,7 @@ def answer(question: str) -> dict:
             "sources": result.get("sources", []),
             "route_reason": routing["reason"],
             "candidates": candidates,
+            "multi_domains": multi,
         }
 
     if domain and conf >= CLARIFY_THRESHOLD:
@@ -187,6 +262,7 @@ def answer(question: str) -> dict:
             "sources": [],
             "route_reason": routing["reason"],
             "candidates": candidates,
+            "multi_domains": multi,
         }
 
     return {
@@ -201,6 +277,7 @@ def answer(question: str) -> dict:
         "sources": [],
         "route_reason": routing["reason"],
         "candidates": candidates,
+        "multi_domains": multi,
     }
 
 
