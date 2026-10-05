@@ -29,13 +29,16 @@ from playwright.sync_api import sync_playwright
 # --------------------------------------------------------------------------- #
 
 SEED_URLS = [
-    "https://www.bennett.edu.in/admission/fee-structure/",  # priority
-    "https://www.bennett.edu.in/admission/",
-    "https://www.bennett.edu.in/admission/scholarships/",
+    "https://www.bennett.edu.in/placements/",
+    "https://www.bennett.edu.in/career/",
+    "https://www.bennett.edu.in/placement-highlights/",
+    "https://www.bennett.edu.in/placements/placements-across-programs/",
+    "https://www.bennett.edu.in/placement-test/bennett-finishing-school/",
+    "https://www.bennett.edu.in/placements/contact-placement-cell/",
 ]
 
-OUTPUT_DIR = Path("./data/admission")   # all output lands here
-DOMAIN_LABEL = "admission"              # written into each file's front-matter
+OUTPUT_DIR = Path("./data/careers")     # all output lands here
+DOMAIN_LABEL = "careers"                # written into each file's front-matter
 
 # Depth-1 crawl of same-domain /admission/ links. 0 = off (seeds only),
 # 1 = also follow links discovered on the seed pages.
@@ -67,6 +70,13 @@ CONTENT_SELECTORS = [
 REMOVE_SELECTORS = [
     "nav", "header", "footer", "script", "style", ".menu", ".cookie",
 ]
+
+# Markdown cleaning pass (removes breadcrumbs, anchor-nav lists, links-only
+# menu lines). Conservative by design: when unsure, a line is KEPT. Tables
+# (any line containing "|") and headings are never touched.
+MIN_CONTENT_CHARS = 200   # skip saving a page with less cleaned content
+NAV_LINE_MIN_LINKS = 3    # a links-only line (no sentence text) with at least
+                          # this many links is treated as menu/footer cruft
 
 # Signals that a page is a block / bot-challenge rather than real content.
 BLOCK_SIGNALS = [
@@ -105,6 +115,56 @@ def collapse_blank_lines(text: str) -> str:
 def to_markdown(html: str) -> str:
     md = md_convert(html, heading_style="ATX", strip=["script", "style"])
     return collapse_blank_lines(md)
+
+
+# Markdown link: [text](target)  — target may include a "title" suffix.
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]*)\)")
+# Breadcrumb: a chain of two or more links separated by ">".
+BREADCRUMB_RE = re.compile(
+    r"\s*(\[[^\]]*\]\([^)]*\)\s*>\s*)+\[[^\]]*\]\([^)]*\)\s*")
+
+
+def _residual_text(line: str) -> str:
+    """What's left of a line after dropping links and separator punctuation."""
+    no_links = MD_LINK_RE.sub("", line)
+    return re.sub(r"[\s*\-+>•·.,/\\]+", "", no_links)
+
+
+def clean_markdown(md: str):
+    """Remove nav/boilerplate lines; preserve tables, headings and prose.
+
+    A line is dropped ONLY when it is clearly cruft: a breadcrumb chain, a
+    line made purely of in-page anchor links (#...), or a links-only menu
+    line with NAV_LINE_MIN_LINKS+ links and no sentence text. Anything with
+    a "|" (tables) or a leading "#" (headings) always survives, and when in
+    doubt the line is kept. Returns (cleaned_markdown, stats).
+    """
+    kept, removed = [], 0
+    for line in md.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            kept.append(line)
+            continue
+        # Tables and headings are never stripped.
+        if "|" in line or stripped.startswith("#"):
+            kept.append(line)
+            continue
+        targets = MD_LINK_RE.findall(line)
+        if targets and not _residual_text(line):
+            # Line is links + separators only — decide which cruft kind.
+            if (BREADCRUMB_RE.fullmatch(line)
+                    or all(t.startswith("#") for t in targets)
+                    or len(targets) >= NAV_LINE_MIN_LINKS):
+                removed += 1
+                continue
+        kept.append(line)
+    cleaned = collapse_blank_lines("\n".join(kept))
+    stats = {
+        "original_chars": len(md),
+        "cleaned_chars": len(cleaned),
+        "lines_removed": removed,
+    }
+    return cleaned, stats
 
 
 # --------------------------------------------------------------------------- #
@@ -215,7 +275,7 @@ class Scraper:
                     continue  # try next mode (headful) if available
 
                 html, source = self._extract_content(page)
-                markdown = to_markdown(html)
+                markdown, clean_stats = clean_markdown(to_markdown(html))
                 pdfs, crawl = self._collect_links(page, url)
                 return {
                     "blocked": False,
@@ -223,6 +283,7 @@ class Scraper:
                     "headless": headless,
                     "markdown": markdown,
                     "content_len": len(markdown),
+                    "clean_stats": clean_stats,
                     "source": source,
                     "pdfs": pdfs,
                     "crawl": crawl,
@@ -244,7 +305,16 @@ class Scraper:
             return name, f"failed ({exc})"
         if not resp.ok:
             return name, f"failed (HTTP {resp.status})"
-        dest.write_bytes(resp.body())
+
+        # Validate it is really a PDF before saving: a .pdf link can resolve to
+        # an HTML error page (e.g. transportationfees.pdf returned "<!DOC...").
+        # Require BOTH the Content-Type and the "%PDF" magic bytes to agree.
+        body = resp.body()
+        content_type = (resp.headers or {}).get("content-type", "").lower()
+        if "application/pdf" not in content_type or not body.startswith(b"%PDF"):
+            return name, "SKIPPED (not a real PDF)"
+
+        dest.write_bytes(body)
         return name, "ok"
 
     def close(self):
@@ -286,28 +356,39 @@ def main() -> int:
                           f"— skipping, continuing with the rest")
                     continue
 
-                # --- save page markdown with YAML front-matter ---------------
-                slug = slug_for(url)
-                md_path = OUTPUT_DIR / f"{slug}.md"
-                front = (
-                    "---\n"
-                    f"source_url: {url}\n"
-                    f"scraped_at: {scraped_at}\n"
-                    f"domain: {DOMAIN_LABEL}\n"
-                    "---\n\n"
-                )
-                md_path.write_text(front + res["markdown"], encoding="utf-8")
+                cs = res["clean_stats"]
                 print(f"    loaded OK  (HTTP {res['status']}, "
                       f"via {'headless' if res['headless'] else 'headful'}, "
                       f"content={res['content_len']} chars, "
                       f"source={res['source']})")
+                print(f"    cleaning: {cs['original_chars']} -> "
+                      f"{cs['cleaned_chars']} chars, "
+                      f"{cs['lines_removed']} line(s) removed")
                 print(f"    PDFs found: {len(res['pdfs'])}")
-                manifest_rows.append({
-                    "filename": md_path.name,
-                    "source_url": url,
-                    "type": "page",
-                    "scraped_at": scraped_at,
-                })
+
+                if res["content_len"] < MIN_CONTENT_CHARS:
+                    # Too little real content to be worth indexing. PDFs found
+                    # on the page are still harvested below.
+                    print(f"    SKIPPED (too little content): {url}")
+                else:
+                    # --- save page markdown with YAML front-matter -----------
+                    slug = slug_for(url)
+                    md_path = OUTPUT_DIR / f"{slug}.md"
+                    front = (
+                        "---\n"
+                        f"source_url: {url}\n"
+                        f"scraped_at: {scraped_at}\n"
+                        f"domain: {DOMAIN_LABEL}\n"
+                        "---\n\n"
+                    )
+                    md_path.write_text(front + res["markdown"],
+                                       encoding="utf-8")
+                    manifest_rows.append({
+                        "filename": md_path.name,
+                        "source_url": url,
+                        "type": "page",
+                        "scraped_at": scraped_at,
+                    })
 
                 # --- download discovered PDFs --------------------------------
                 for pdf_url in res["pdfs"]:
@@ -316,7 +397,10 @@ def main() -> int:
                     seen_pdfs.add(pdf_url)
                     name, status = scraper.download_pdf(
                         pdf_url, res["headless"], PDFS_DIR)
-                    print(f"      PDF {status}: {name}")
+                    if status.startswith("SKIPPED"):
+                        print(f"      PDF {status}: {pdf_url}")
+                    else:
+                        print(f"      PDF {status}: {name}")
                     if status == "ok":
                         manifest_rows.append({
                             "filename": name,

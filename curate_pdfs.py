@@ -20,7 +20,7 @@ from pathlib import Path
 # CONFIG — edit per domain.                                                    #
 # --------------------------------------------------------------------------- #
 
-DATA_DIR = "data/admission"
+DATA_DIR = "data/careers"
 
 # Case-insensitive substrings. A PDF filename matching ANY of these is dropped,
 # unless its exact name is listed in KEEP_EXCEPTIONS.
@@ -28,10 +28,37 @@ DENY_PATTERNS = [
     "bci", "bcid", "aiu", "association-of-indian-universities",
     "annexure", "approval", "consent", "2f-letter",
     "telephone-directory", "directory", "ncc",
+    # Staff hiring cruft (job descriptions / recruitment ads, not student data)
+    "job-opening", "jd", "recruitment-ad", "outreach", "lab-ass",
+    "deputy-", "regional-manager", "admissions-outreach",
+]
+
+# Exact filenames to always drop — for files the keyword patterns miss
+# (e.g. admission-domain PDFs footer-linked onto every careers page, and
+# staff job descriptions scraped from /career/). Exact names take priority.
+DENY_FILENAMES = [
+    "Fee-Refund-Policy-26-27.pdf",
+    "International-Admissions-Brochure-2026-SAARC.pdf",
+    "BU-Recruitment-AD-2025-v2_SCSET-December-31-2025-copy-2.pdf",
+    "BU-Recruitment-AD-2025-v2_SOD-December-31-2025.pdf",
+    "Job-Opening-Finance-Department-29-08-2023.pdf",
+    "Job-Opening-Placements-Manager-29-08-2023.pdf",
+    "Lab-Assitant-_CSE-Job-Advertisement-23-08-2023.pdf",
+    "Regional-Manager-Admissions-Outreach-.pdf",
+    "Deputy-Registrar-JD.pdf",
+    "Lab-Assistant-%E2%80%93-Biotechnology.pdf",
+    "Deputy-Manager-Manager-Admission-Outreach-Gujarat.pdf",
+    "Deputy-Manager-Manager-Admission-Outreach-Delhi-NCR.pdf",
+    "Deputy-Manager-Manager-Admission-Outreach-Agra.pdf",
+    "Deputy-Manager-Manager-Admission-Outreach-Maharashtra.pdf",
+    "Deputy-Manager-Manager-Admission-Outreach-Bangalore.pdf",
+    "Admissions-Outreach_Bangalore.pdf",
 ]
 
 # Exact filenames to force-keep even if they match a DENY pattern.
-KEEP_EXCEPTIONS = []
+KEEP_EXCEPTIONS = [
+    "Career-Counselling-Activities.pdf",
+]
 
 
 # --------------------------------------------------------------------------- #
@@ -39,11 +66,13 @@ KEEP_EXCEPTIONS = []
 # --------------------------------------------------------------------------- #
 
 def deny_match(filename: str):
-    """Return the matching deny pattern (if any), case-insensitive substring."""
+    """Return a deny reason: exact-filename match first, then substring patterns."""
+    if filename in DENY_FILENAMES:
+        return "exact filename deny"
     lower = filename.lower()
     for pat in DENY_PATTERNS:
         if pat.lower() in lower:
-            return pat
+            return f"matched '{pat}'"
     return None
 
 
@@ -72,12 +101,12 @@ def main() -> int:
             continue
 
         filename = row.get("filename", "")
-        pattern = deny_match(filename)
-        if pattern and filename not in KEEP_EXCEPTIONS:
-            dropped_pdfs.append((filename, f"matched '{pattern}'"))
+        deny_reason = deny_match(filename)
+        if deny_reason and filename not in KEEP_EXCEPTIONS:
+            dropped_pdfs.append((filename, deny_reason))
         else:
             kept_rows.append(row)
-            reason = "forced keep" if pattern else "no deny match"
+            reason = "forced keep" if deny_reason else "no deny match"
             kept_pdfs.append((filename, reason))
 
     # --- move dropped files (reversible) ------------------------------------

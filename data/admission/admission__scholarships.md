@@ -1,10 +1,8 @@
 ---
 source_url: https://www.bennett.edu.in/admission/scholarships/
-scraped_at: 2026-10-02T14:03:09.760248+00:00
+scraped_at: 2026-10-05T16:12:14.362813+00:00
 domain: admission
 ---
-
-[Bennett University](https://www.bennett.edu.in "Go to Bennett University.") > [Admission](https://www.bennett.edu.in/admission/ "Go to Admission.") > [Scholarships](https://www.bennett.edu.in/admission/scholarships/ "Go to Scholarships.")
 
 # Merit-Based Scholarships upto 100%
 
@@ -29,57 +27,6 @@ Undergraduate Programs
 Postgraduate Programs
 
 Industry Integrated Programs
-
-* [Undergraduate Programs](#undergraduate-fees)
-* [Postgraduate Programs](#postgraduate-fees)
-* [Industry Integrated Programs](#doctoral-fees)
-
-* [B.Tech (Artificial Intelligence)](#btech_ai_)
-* [B.Tech (Computer Science Engineering)](#btech_cse)
-* [B.Tech (Electronics & Communication Engineering)](#btech_ece)
-* [B.Tech  (Electronics and Computer Engineering)](#btech_eec_)
-* [B.Tech (Mechanical Engineering)](#btech_me_)
-* [B.Tech (Engineering Physics)](#btech_phy)
-* [B.Tech + M.Tech (Computer Science & Engineering) (Dual Degree)](#btechmtech_cse)
-* [B.Tech (Biotechnology)](#btech_bio)
-* [B.Tech + M.Tech (Dual Degree)(Biotech)](#btech_m.tech_biotech)
-* [BCA](#_bca)
-* [BCA (Artificial Intelligence)](#bca_ai_s)
-* [BCA + MCA (Dual Degree)](#BCA_MCA)
-* [B.Sc. (Artificial Intelligence)](#bsc_ai_s)
-* [BBA](#_BBA)
-* [B. Des (Hons.)](#bdes_scolarship)
-* [BBA + MBA (Dual Degree)](#_int_bba)
-* [B.A. (Mass Communication)](#BA_JMC_English)
-* [B.A. (Film, TV & Web Series)](#BA_Film_TV_Web_Series)
-* [B.A. LL.B. (Hons.)](#_BA_LLB)
-* [BBA LL.B. (Hons.)](#_BBA_LLB)
-* [B.Com (Finance & Accounting)](#bcom_finance_accounting)
-* [B.Com (International Accounting & Finance) Integrated with ACCA](#bcom_acca)
-* [B.A. (Hons.) Liberal Arts](#BA_Liberal_Arts)
-
-* [MBA](#_MBA_2yr)
-* [MCA  (Artificial Intelligence)](#mca_ai)
-* [MCA](#mca)
-* [M.Tech  (Artificial Intelligence)](#mtech_ai)
-* [M.Tech  (Computer Science Engineering)](#mtech_cse)
-* [M. Tech Electronics and Communication Engineering  (VLSI Design and Technology)](#mtech_ece)
-* [M. Tech  (Computer Science & Engineering) + Ph.D. (Dual Degree)](#mtech_cse_phd)
-* [M. Sc.  (Artificial Intelligence)](#msc_ai)
-* [M. Tech  (Material Science & Engineering)](#mtech_material)
-* [M.Des  (Communication Design)](#mdes)
-* [LL.M.](#llm_)
-* [M.A.  (Mass Communication)](#ma_masscomm)
-* [Master's in Economics](#master_economics)
-
-* [BBA  (Data Analytics) Co-created & Co-delivered by KPMG](#_BBA_data_analytics_kpmg)
-* [BBA (Gen AI) Co-created & Co-delivered by KPMG](#_BBA_genai_kpmg)
-* [MBA  (Strategy, Management & Consulting) Co-created & Co-delivered by KPMG](#mba_strategy)
-* [MBA (Data Science & Business Analytics) Co-created & Co-delivered by KPMG](#mba_datascience)
-* [B. Tech (CSE Cyber Security) Co-created & Co-delivered by KPMG in partnership with Macquarie University, Australia](#btech_cyber_security_kpmg)
-* [B. Tech (Computer Science Engineering) AI Techniques and ML Algorithms Powered by L&T EduTech](#btech_ai_techniques_ml_algorithms)
-* [B. Tech  (Electronics Engineering) VLSI Design and Technology Powered by L&T EduTech](#btech_ee_vlsi)
-* [B. Tech  (Mechanical Engineering) Smart Manufacturing Powered by L&T EduTech](#btech_me_smart_v1)
 
 #### B.Tech (Computer Science Engineering)
 

@@ -1,12 +1,10 @@
 ---
 source_url: https://www.bennett.edu.in/admission/fee-structure/
-scraped_at: 2026-10-02T14:00:56.610328+00:00
+scraped_at: 2026-10-05T16:12:04.941867+00:00
 domain: admission
 ---
 
 # Fee Structure at Bennett University
-
-[Bennett University](https://www.bennett.edu.in "Go to Bennett University.") > [Admission](https://www.bennett.edu.in/admission/ "Go to Admission.") > [Fee Structure](https://www.bennett.edu.in/admission/fee-structure/ "Go to Fee Structure.")
 
 ## Fee Structure
 
@@ -14,73 +12,6 @@ Undergraduate Programs
 Postgraduate Programs
 Global Programs
 Industry Integrated Programs
-
-* [Undergraduate Programs](#undergraduate-fees)
-* [Postgraduate Programs](#postgraduate-fees)
-* [Global Programs](#global-fees)
-* [Industry Integrated Programs](#doctoral-fees)
-
-* [B.Tech (Artificial Intelligence)](#Btech_AI)
-* [B.Tech (Computer Science Engineering)](#BTech_CSE_)
-* [B.Tech (Electronics & Communications Engineering)](#BTech_ece)
-* [B.Tech  (Electronics and Computer Engineering)](#btech_eec)
-* [B.Tech (Engineering Physics)](#btech_ep)
-* [B.Tech (Mechanical Engineering)](#btech_me)
-* [B.Tech (Biotech)](#btech_biotech)
-* [B.Tech + M. Tech (Dual Degree)(Biotech)](#BTech_MTech_)
-* [B.Tech + M.Tech (Dual Degree) (Computer Science & Engineering)](#btech+mtech_cs_dual)
-* [BCA](#bca_)
-* [BCA (Artificial Intelligence)](#BCA_AI)
-* [BCA + MCA (Dual Degree)](#BCA_MCA_Dual_)
-* [B.Sc. (Artificial Intelligence)](#B.Sc_AI)
-* [B.Des (Hons.)](#Bdes_fee)
-* [BBA](#bba_)
-* [BBA + MBA (Dual Degree)](#INT+_BBA)
-* [B. Com (Finance & Accounting)](#B.Com_Finance_Accounting)
-* [B. Com (International Accounting & Finance) Integrated with ACCA\*](#B.Com_International_Accounting_Finance)
-* [B.A. (Mass Communication)](#BA_JMC_English)
-* [B.A. (Film, TV & Web Series)](#ba_films)
-* [B.A. LL.B. (Hons.)](#ba_bba_llb)
-* [BBA LL.B. (Hons.)](#bba_llb)
-* [B.A. (Hons.) Liberal Arts](#BA_Liberal_Arts)
-
-* [LL.M.](#LLM)
-* [MBA](#MBA_2yr)
-* [MBA (Entrepreneurship & Family Business)](#MBA_EFB)
-* [MCA (Artificial Intelligence)](#MCA_AI)
-* [M. Sc. (Artificial Intelligence)](#M.Sc_AI)
-* [MCA](#MCA_2yr)
-* [M.Tech](#MTech_2yr)
-* [M. Tech (Biotech)](#M.Tech_Biotech)
-* [M.Tech (Artificial Intelligence)](#mtech_ai)
-* [M. Tech Electronics and Communication Engineering(VLSI Design and Technology)](#M.Tech_ECE_VLSI)
-* [M. Tech + Ph.D. (Dual Degree)(Computer Science & Engineering)](#Integrated_Mtech_PhD)
-* [M. Tech (Material Science & Engineering)](#M.Tech_MSE)
-* [M.A.(Mass Communication)](#MA_Comm)
-* [M.A.(Economics)](#M.A_Economics)
-* [M.Sc.(Economics)](#M.Sc_Economics)
-* [M.Des (Communication Design)](#M.Des_CD)
-* [PGD TV & Digital Journalism](#PGD_TV_Digital_Journalism)
-* [Ph.D.](#PhD)
-
-* [B.Tech - Global  Computer Science Engineering with Iowa State University, USA](#BTech_CSE_GB)
-* [B.Tech - Global  Computer Science Engineering with University of Essex, UK](#BTech_CSE_GB_Essex)
-* [B.Tech Global 3 Country (2+1+1), with – University of Birmingham, UK](#btech_3country)
-* [BA - Global Liberal Arts with University of Essex, UK](#ba_GP_essex)
-* [BA - Global  Film, TV & Web Series/Mass Communication with University of Essex, UK](#ba_ftw_essex)
-* [B. Des - Global Fashion Design with Kent State University, USA](#bdes_global_2+2)
-* [BBA - Global with University of Essex, UK](#bba_gp_essex)
-* [BBA - Global 3 Country Program with University of Reading,UK](#bba_3country)
-
-* [B.Tech (CSE) AI Techniques and ML Algorithms  (Powered by L&T EduTech)](#b.tech_ai_ml)
-* [B.Tech (Electronics Engineering) VLSI Design and Technology  (Powered by L&T EduTech)](#b.tech_ee_vlsi)
-* [(Mechanical Engineering) Smart Manufacturing  (Powered by L&T EduTech)](#btech_me_smart)
-* [B. Tech CSE  (Cyber Security Co-created & Co-delivered by KPMG in partnership with Macquarie University, Australia)](#btech_cse_cyber_security)
-* [BBA (Data Analytics)  (Co-Created & Co-Delivered by KPMG)](#bba_dataanalytics)
-* [BBA (Gen AI)  (Co-Created & Co-Delivered by KPMG)](#bba_genai)
-* [MBA (Data Science & Business Analytics)  (Co-Created & Co-Delivered by KPMG)](#mba_data_science)
-* [MBA (Strategy, Management & Consulting)  (Co-Created & Co-Delivered by KPMG)](#mba_strategy_anagement)
-* [MA in Public Policy  (Co-Created & Co-Delivered by KPMG)](#ma_public_policy)
 
 #### B.Tech (Computer Science Engineering)
 

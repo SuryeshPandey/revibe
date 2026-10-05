@@ -1,10 +1,9 @@
 ---
 source_url: https://www.bennett.edu.in/admission/
-scraped_at: 2026-10-02T14:02:06.333783+00:00
+scraped_at: 2026-10-05T16:11:29.225151+00:00
 domain: admission
 ---
 
-* [Admission](#)
 * [Apply Now](https://applications.bennett.edu.in/bu)
 * [Admission Process](https://www.bennett.edu.in/admission/admission-process/)
 * [Fee Structure](https://www.bennett.edu.in/admission/fee-structure/)
@@ -25,8 +24,6 @@ Discover Programs That Shape Tomorrow
 Discover Programs That Shape Tomorrow
 
 [![Admission](https://www.bennett.edu.in/wp-content/uploads/2024/12/Admissions_mobile.webp "Admission")](https://applications.bennett.edu.in/bu)
-
-[Bennett University](https://www.bennett.edu.in "Go to Bennett University.") > [Admission](https://www.bennett.edu.in/admission/ "Go to Admission.")
 
 ## Admissions
 

@@ -1,2 +1,14 @@
+# Scraper + curation
 playwright>=1.44
 markdownify>=0.12
+
+# Azure Blob upload (upload_to_blob.py)
+#   pip install azure-storage-blob python-dotenv
+azure-storage-blob>=12.19
+python-dotenv>=1.0
+
+# Azure AI Search index build + embeddings (build_index.py)
+#   pip install azure-search-documents openai pypdf
+azure-search-documents>=11.5
+openai>=1.40
+pypdf>=4.0

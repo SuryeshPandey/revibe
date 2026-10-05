@@ -7,4 +7,4 @@ __pycache__/
 *.pyc
 
 # Curated-out PDFs (reversible local archive, not for the repo)
-data/admission/pdfs/_dropped/
+data/*/pdfs/_dropped/
