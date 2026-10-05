@@ -122,6 +122,109 @@ def chunk_text(text: str, size: int, overlap: int):
     return [c for c in chunks if c.strip()]
 
 
+# ---- Calendar-aware chunking (academic calendar files ONLY) ---------------
+# The calendar is a day-by-day table; plain chunking separates dates from
+# their semester identity and flattens line breaks, letting adjacent rows
+# blur (a "Fall semester" question once got an EVEN-semester date, then a
+# holiday row's date). The calendar path therefore (1) reformats the table
+# to one "YYYY-MM-DD (Day): event" line per dated event, dropping empty day
+# rows, (2) chunks line-wise so rows stay intact, and (3) prepends a
+# semester context header (with the Fall/Spring aliases students use).
+CAL_ROW_RE = re.compile(
+    r"^(\d{2})-(\d{2})-(\d{4})\s+([A-Za-z]+day)\b\s*(.*)$")
+CAL_NOISE_RE = re.compile(r"^date\s+day\s+type\s+event\s*$", re.I)
+OVERVIEW_HEADER = ("[Academic Calendar overview. Fall/Autumn = Odd Semester "
+                   "(July-December); Spring = Even Semester (January-June)]")
+
+
+def _reformat_calendar(text: str):
+    """Return (preamble_lines, [(year, month, formatted_event_line), ...])."""
+    preamble, events = [], []
+    current = None  # (year, month, "YYYY-MM-DD", day)
+    for raw in text.splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line or CAL_NOISE_RE.match(line):
+            continue
+        m = CAL_ROW_RE.match(line)
+        if m:
+            d, mo, y, day, rest = m.groups()
+            current = (int(y), int(mo), f"{y}-{mo}-{d}", day)
+            rest = rest.strip()
+            if rest.lower().startswith("teaching day"):
+                rest = rest[len("teaching day"):].strip()  # noise type column
+            if rest:  # empty/placeholder day rows are dropped
+                events.append([*current, rest])
+        elif current is None:
+            preamble.append(line)  # front-matter / title block
+        elif line.startswith("(") and events and events[-1][2] == current[2]:
+            events[-1][4] += " " + line  # parenthetical continues the event
+        else:
+            events.append([*current, line])  # extra event on the same day
+    lines = [(y, mo, f"{date} ({day}): {ev.rstrip(',').strip()}")
+             for y, mo, date, day, ev in events]
+    return preamble, lines
+
+
+def _chunk_lines(lines, size, overlap):
+    """Chunk whole lines (never splitting one), overlapping by ~overlap chars."""
+    chunks, cur, cur_len = [], [], 0
+    for ln in lines:
+        add = len(ln) + 1
+        if cur and cur_len + add > size:
+            chunks.append("\n".join(cur))
+            tail, tlen = [], 0
+            for prev in reversed(cur):
+                if tlen + len(prev) + 1 > overlap:
+                    break
+                tail.insert(0, prev)
+                tlen += len(prev) + 1
+            cur, cur_len = tail, tlen
+        cur.append(ln)
+        cur_len += add
+    if cur:
+        chunks.append("\n".join(cur))
+    return chunks
+
+
+def chunk_calendar(text: str, size: int, overlap: int):
+    """One-event-per-line calendar chunks, each under a semester header."""
+    preamble, dated = _reformat_calendar(text)
+    chunks = []
+    if preamble:
+        body = max(size - len(OVERVIEW_HEADER) - 1, 200)
+        for piece in _chunk_lines(preamble, body, overlap):
+            chunks.append(f"{OVERVIEW_HEADER}\n{piece}")
+
+    # Key-dates chunk: the verbatim commencement lines regrouped, so
+    # "when does the semester start?" retrieves them all in one chunk
+    # (individually they sit mid-chunk among admin rows and rank poorly).
+    key_lines = [ln for _, _, ln in dated
+                 if "commencement of classes" in ln.lower()]
+    if key_lines:
+        chunks.append(
+            "[Academic Calendar - KEY DATES: semester start / commencement "
+            "of classes. Fall/Autumn = Odd Semester (July-December); "
+            "Spring = Even Semester (January-June)]\n" + "\n".join(key_lines))
+
+    groups, cur_key = [], None  # consecutive events in the same semester
+    for year, month, line in dated:
+        key = ("Odd", year) if month >= 7 else ("Even", year)
+        if key != cur_key:
+            cur_key = key
+            groups.append((key, []))
+        groups[-1][1].append(line)
+
+    for (sem, year), lines in groups:
+        months = "July-December" if sem == "Odd" else "January-June"
+        alias = "Fall/Autumn" if sem == "Odd" else "Spring"
+        header = (f"[Academic Calendar - {sem} Semester, {months} {year} "
+                  f"(also called the {alias} semester)]")
+        body = max(size - len(header) - 1, 200)
+        for piece in _chunk_lines(lines, body, overlap):
+            chunks.append(f"{header}\n{piece}")
+    return chunks
+
+
 _KEY_RE = re.compile(r"[^A-Za-z0-9_\-=]")
 
 
@@ -295,7 +398,11 @@ def main() -> int:
             blobs_processed += 1
             continue
 
-        chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
+        if "academic-calendar" in name.lower():
+            chunks = chunk_calendar(text, CHUNK_SIZE, CHUNK_OVERLAP)
+            print("    (calendar-aware chunking: semester context headers)")
+        else:
+            chunks = chunk_text(text, CHUNK_SIZE, CHUNK_OVERLAP)
         print(f"    {len(text)} chars -> {len(chunks)} chunk(s)")
         blobs_processed += 1
 

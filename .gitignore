@@ -1,10 +1,12 @@
 # Secrets
 .env
+.env.*
 
 # Python
 .venv/
 __pycache__/
 *.pyc
 
-# Curated-out PDFs (reversible local archive, not for the repo)
-data/*/pdfs/_dropped/
+# Source PDFs (re-downloadable, multi-MB scans; the .md files + manifests
+# are the real pipeline artifacts). Also covers the _dropped/ archives.
+data/*/pdfs/

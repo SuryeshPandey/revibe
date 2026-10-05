@@ -12,3 +12,7 @@ python-dotenv>=1.0
 azure-search-documents>=11.5
 openai>=1.40
 pypdf>=4.0
+
+# OCR for scanned PDFs via Azure Document Intelligence (ocr_pdf.py)
+#   pip install azure-ai-documentintelligence
+azure-ai-documentintelligence>=1.0
