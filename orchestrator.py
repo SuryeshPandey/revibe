@@ -432,6 +432,34 @@ def _followup_kind(question: str):
     return None
 
 
+# Ayebot (faculty) asks its OWN numbered follow-ups ("Multiple professors
+# match 'Abhay' — 1. ... 2. ... Which did you mean?") and expects a short
+# selection reply. The WHOLE message must be the selection ("2", "first",
+# "the first one", "number 2", "option 1") — anchored full-match, so any
+# message with real content ("2 lakh fee?") re-classifies normally.
+# answer() applies this ONLY when the previous turn was faculty WITH a
+# live Ayebot session: no other specialist asks numbered questions, so a
+# bare number without that context still classifies (-> GENERAL) as
+# before.
+_SELECTION_REPLY_RE = re.compile(
+    r"(?i)^\s*(?:the\s+)?(?:number|no\.?|option|choice)?\s*"
+    r"(?:\d{1,2}|first|second|third|fourth|fifth|"
+    r"1st|2nd|3rd|4th|5th|last)"
+    r"(?:\s+(?:one|option|choice))?\s*[.!]?\s*$")
+# Ayebot parses ordinal phrases ("the first one") reliably but shrugs at
+# bare digits ("2" -> "I didn't quite catch that"), so digit selections
+# are rephrased before being passed through to the session.
+_ORDINAL_WORDS = {1: "first", 2: "second", 3: "third", 4: "fourth",
+                  5: "fifth"}
+
+
+def _selection_phrase(reply: str) -> str:
+    m = re.search(r"\d{1,2}", reply)
+    if m and int(m.group()) in _ORDINAL_WORDS:
+        return f"the {_ORDINAL_WORDS[int(m.group())]} one"
+    return reply
+
+
 def _clarify_choice(message: str, candidates):
     """Which clarify candidate (domain key) does this message pick, if any?
 
@@ -547,18 +575,26 @@ def answer(question: str, context: dict = None) -> dict:
     last_key = context.get("last_specialist")
     last_domain = get_domain(last_key) if last_key else None
     followup_kind = _followup_kind(question) if last_domain else None
+    # Faculty-only: a selection reply to Ayebot's own numbered question
+    # goes back to the SAME Ayebot session for it to resolve.
+    if (not followup_kind and last_key == "faculty"
+            and context.get("last_ayebot_session_id")
+            and _SELECTION_REPLY_RE.match(question)):
+        followup_kind = "selection"
     if followup_kind:
         kwargs = {}
         if last_key == "faculty" and context.get("last_ayebot_session_id"):
             kwargs["session_id"] = context["last_ayebot_session_id"]
-        result = last_domain["answer_fn"](question, **kwargs)
+        reply = (_selection_phrase(question) if followup_kind == "selection"
+                 else question)
+        result = last_domain["answer_fn"](reply, **kwargs)
         return {
             "answer": result["answer"],
             "specialist": last_domain["display_name"],
             "confidence": FOLLOWUP_CONFIDENCE,
             "sources": result.get("sources", []),
             "route_reason": (f"follow-up({followup_kind}) -> {last_key}"
-                             if followup_kind == "pronoun"
+                             if followup_kind in ("pronoun", "selection")
                              else f"follow-up -> {last_key}"),
             "candidates": [],
             "multi_domains": [],
