@@ -51,6 +51,8 @@ CASES = [
     # faculty, "placed at" -> careers).
     dict(q="Who is Anirban Roy Mukherjee?", band="CLARIFY"),
     dict(q="Tell me about Khyati Satija", band="CLARIFY"),
+    # Single-token first names are just as ambiguous as full names.
+    dict(q="who is abhay", band="CLARIFY"),
     dict(q="Who got placed at Meta?", band="ROUTE", domain="careers"),
     # --- ROUTE: academics -----------------------------------------------------
     dict(q="What is the minimum attendance required for exams?",

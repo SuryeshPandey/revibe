@@ -65,6 +65,11 @@ AGREEMENT_FLOOR_MARGIN = 0.10   # fused >= llm_conf - this margin
 # Context-gated follow-ups ("yes", "tell me more" after a specialist answer)
 # skip classification and return to the previous specialist.
 FOLLOWUP_CONFIDENCE = 0.75
+# Answering a CLARIFY by naming one of its candidate domains ("faculty",
+# "placements") is a deterministic user choice, not a classification —
+# the original question is re-run against the chosen domain at this
+# confidence.
+CLARIFY_ANSWER_CONFIDENCE = 0.90
 # A bare person-name query ("who is <name>?" with no faculty or placement
 # signal) is GENUINELY ambiguous — professor vs placed student — so it is
 # forced into the CLARIFY band with both candidates, deterministically
@@ -350,9 +355,10 @@ _NAME_QUERY_RE = re.compile(
 
 def _bare_name_query(question: str) -> bool:
     """True for "who is X"/"tell me about X" where X looks like a person's
-    name (multi-token, outside the registry vocabulary) and NOTHING in the
-    message says whether X is a professor (faculty) or a placed student
-    (careers). Those queries are genuinely ambiguous and must clarify."""
+    name (outside the registry vocabulary — single first names like "who
+    is abhay" count too) and NOTHING in the message says whether X is a
+    professor (faculty) or a placed student (careers). Those queries are
+    genuinely ambiguous and must clarify."""
     q = question.strip()
     if _FACULTY_SIGNAL_RE.search(q) or _CAREERS_SIGNAL_RE.search(q):
         return False
@@ -361,7 +367,7 @@ def _bare_name_query(question: str) -> bool:
         return False
     subject = [t for t in re.findall(r"[a-z]+", m.group(1).lower())
                if t not in _STOPWORDS]
-    if len(subject) < 2:
+    if not subject:
         return False
     vocab = _domain_vocab(include_examples=False)
     oov = [t for t in subject
@@ -426,6 +432,31 @@ def _followup_kind(question: str):
     return None
 
 
+def _clarify_choice(message: str, candidates):
+    """Which clarify candidate (domain key) does this message pick, if any?
+
+    Matches a SHORT reply against each candidate's key and display name,
+    so "faculty", "faculty lookup", "placements", "Placements & Careers"
+    all pick their domain. Every content word of the reply must belong to
+    one candidate's aliases — longer messages (or ones adding new words)
+    are new questions, never clarify answers."""
+    words = [w for w in re.findall(r"[a-z]+", message.lower())
+             if w not in _STOPWORDS]
+    if not words or len(words) > 4:
+        return None
+    norm = {w.rstrip("s") for w in words}
+    for key in candidates or []:
+        domain = get_domain(key)
+        if not domain:
+            continue
+        aliases = {key.rstrip("s")} | {
+            w.rstrip("s")
+            for w in re.findall(r"[a-z]+", domain["display_name"].lower())}
+        if norm <= aliases:
+            return key
+    return None
+
+
 def _fuse(question: str, routing: dict):
     """Fuse LLM confidence with the embedding-similarity signal.
 
@@ -476,8 +507,43 @@ def answer(question: str, context: dict = None) -> dict:
     more") WITH such context goes straight back to that specialist — for
     faculty, reusing Ayebot's own session so it resolves the reference.
     Without context, behavior is exactly the stateless path.
+
+    `context` may also carry `pending_clarify` ({original_question,
+    candidates}) from a previous CLARIFY turn: a reply that merely names
+    one of those candidates re-runs the ORIGINAL question against the
+    chosen domain instead of classifying the bare domain word.
     """
     context = context or {}
+
+    # Answering a CLARIFY in text ("faculty", "faculty lookup",
+    # "placements") — recover the question that triggered the clarify.
+    pending = context.get("pending_clarify") or {}
+    original_q = (pending.get("original_question") or "").strip()
+    choice = (_clarify_choice(question, pending.get("candidates"))
+              if original_q else None)
+    if choice:
+        chosen = get_domain(choice)
+        kwargs = {}
+        if choice == "faculty" and context.get("last_ayebot_session_id"):
+            kwargs["session_id"] = context["last_ayebot_session_id"]
+        result = chosen["answer_fn"](original_q, **kwargs)
+        return {
+            "answer": result["answer"],
+            "specialist": chosen["display_name"],
+            "confidence": CLARIFY_ANSWER_CONFIDENCE,
+            "sources": result.get("sources", []),
+            "route_reason": (f"clarify-answer -> {choice}; re-ran "
+                             f"original question {original_q!r}"),
+            "candidates": [],
+            "multi_domains": [],
+            "llm_confidence": None,
+            "top_sim": None,
+            "faculty_card": result.get("faculty_card"),
+            "faculty_matches": result.get("faculty_matches", []),
+            "last_specialist": choice,
+            "ayebot_session_id": result.get("ayebot_session_id"),
+        }
+
     last_key = context.get("last_specialist")
     last_domain = get_domain(last_key) if last_key else None
     followup_kind = _followup_kind(question) if last_domain else None
@@ -605,6 +671,12 @@ def answer(question: str, context: dict = None) -> dict:
             "faculty_matches": [],
             "last_specialist": None,
             "ayebot_session_id": None,
+            # Round-tripped via /ask `context` so the NEXT message can
+            # answer this clarify by just naming a candidate domain.
+            "pending_clarify": {
+                "original_question": question,
+                "candidates": [d["key"] for d in cand_domains if d],
+            },
         }
 
     return {

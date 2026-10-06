@@ -80,5 +80,8 @@ def ask(req: AskRequest):
         "context": {
             "last_specialist": result.get("last_specialist"),
             "last_ayebot_session_id": result.get("ayebot_session_id"),
+            # Set on CLARIFY responses: {original_question, candidates}.
+            # The next /ask can answer the clarify by naming a candidate.
+            "pending_clarify": result.get("pending_clarify"),
         },
     }
