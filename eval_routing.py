@@ -45,8 +45,12 @@ CASES = [
          band="ROUTE", domain="careers"),
     dict(q="Do students get internship opportunities?", band="ROUTE",
          domain="careers"),
-    dict(q="Who is Anirban Roy Mukherjee?", band="ROUTE", domain="careers"),
-    dict(q="Tell me about Khyati Satija", band="ROUTE", domain="careers"),
+    # Bare person-name queries are deterministically CLARIFIED between
+    # faculty and careers (a name alone could be a professor OR a placed
+    # student); only SIGNALED name queries route directly ("Dr. X" ->
+    # faculty, "placed at" -> careers).
+    dict(q="Who is Anirban Roy Mukherjee?", band="CLARIFY"),
+    dict(q="Tell me about Khyati Satija", band="CLARIFY"),
     dict(q="Who got placed at Meta?", band="ROUTE", domain="careers"),
     # --- ROUTE: academics -----------------------------------------------------
     dict(q="What is the minimum attendance required for exams?",

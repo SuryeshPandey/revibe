@@ -65,6 +65,11 @@ AGREEMENT_FLOOR_MARGIN = 0.10   # fused >= llm_conf - this margin
 # Context-gated follow-ups ("yes", "tell me more" after a specialist answer)
 # skip classification and return to the previous specialist.
 FOLLOWUP_CONFIDENCE = 0.75
+# A bare person-name query ("who is <name>?" with no faculty or placement
+# signal) is GENUINELY ambiguous — professor vs placed student — so it is
+# forced into the CLARIFY band with both candidates, deterministically
+# (no LLM call). This confidence sits inside the clarify band.
+BARE_NAME_CLARIFY_CONF = 0.55
 
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
@@ -254,6 +259,7 @@ def _domain_overview() -> str:
 # --------------------------------------------------------------------------- #
 
 _vocab_cache = None
+_desc_vocab_cache = None
 
 _STOPWORDS = {
     "the", "a", "an", "me", "my", "i", "is", "are", "was", "were", "who",
@@ -263,17 +269,27 @@ _STOPWORDS = {
 }
 
 
-def _domain_vocab() -> set:
-    """All words appearing in the registry (descriptions, examples, names)."""
-    global _vocab_cache
-    if _vocab_cache is None:
+def _domain_vocab(include_examples: bool = True) -> set:
+    """Words appearing in the registry. With include_examples=False the
+    examples are left out — they contain illustrative person NAMES, which
+    must not count as known topic words for bare-name detection."""
+    global _vocab_cache, _desc_vocab_cache
+    if include_examples:
+        if _vocab_cache is None:
+            words = set()
+            for d in DOMAINS:
+                text = " ".join(
+                    [d["display_name"], d["description"], *d["examples"]])
+                words.update(re.findall(r"[a-z]+", text.lower()))
+            _vocab_cache = words
+        return _vocab_cache
+    if _desc_vocab_cache is None:
         words = set()
         for d in DOMAINS:
-            text = " ".join(
-                [d["display_name"], d["description"], *d["examples"]])
+            text = " ".join([d["display_name"], d["description"]])
             words.update(re.findall(r"[a-z]+", text.lower()))
-        _vocab_cache = words
-    return _vocab_cache
+        _desc_vocab_cache = words
+    return _desc_vocab_cache
 
 
 def _in_vocab(token: str) -> bool:
@@ -315,6 +331,44 @@ def _looks_like_person_query(question: str) -> bool:
     return False
 
 
+# --------------------------------------------------------------------------- #
+# Bare person-name detection (forces CLARIFY between faculty and careers)     #
+# --------------------------------------------------------------------------- #
+# Disambiguating signals: when present, the query routes normally instead of
+# clarifying. Faculty-ish words send "Dr. X" / "X's cabin/research" to the
+# router (which routes faculty); careers-ish words keep "who got placed at
+# Meta" on the careers path.
+_FACULTY_SIGNAL_RE = re.compile(
+    r"\b(dr\.?|prof(?:essor)?s?|sir|ma'?am|cabin|office|sit|sits|research|"
+    r"department|school|teach\w*|faculty|supervis\w*|email|contact)\b", re.I)
+_CAREERS_SIGNAL_RE = re.compile(
+    r"\b(placed|placements?|package|ctc|lpa|compan\w+|recruit\w*|salary|"
+    r"intern\w*|student)\b", re.I)
+_NAME_QUERY_RE = re.compile(
+    r"(?i)^(?:who\s+is|tell\s+me\s+(?:all\s+)?about|about)\s+(.+?)\??$")
+
+
+def _bare_name_query(question: str) -> bool:
+    """True for "who is X"/"tell me about X" where X looks like a person's
+    name (multi-token, outside the registry vocabulary) and NOTHING in the
+    message says whether X is a professor (faculty) or a placed student
+    (careers). Those queries are genuinely ambiguous and must clarify."""
+    q = question.strip()
+    if _FACULTY_SIGNAL_RE.search(q) or _CAREERS_SIGNAL_RE.search(q):
+        return False
+    m = _NAME_QUERY_RE.match(q)
+    if not m:
+        return False
+    subject = [t for t in re.findall(r"[a-z]+", m.group(1).lower())
+               if t not in _STOPWORDS]
+    if len(subject) < 2:
+        return False
+    vocab = _domain_vocab(include_examples=False)
+    oov = [t for t in subject
+           if not (t in vocab or t.rstrip("s") in vocab or t + "s" in vocab)]
+    return len(oov) / len(subject) >= 0.5
+
+
 _AFFIRMATIONS = {
     "yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please",
     "please do", "go on", "go ahead", "continue", "tell me more", "more",
@@ -326,14 +380,50 @@ _CONTINUATION_LEADS = (
 )
 
 
-def _is_followup(question: str) -> bool:
-    """Short continuation/affirmation that only makes sense with context."""
+# Back-reference pronouns: with conversation context, these usually point at
+# the previous turn's subject ("tell me all about him").
+_BACKREF_RE = re.compile(
+    r"\b(him|her|hers|them|his|their|theirs|it|its|he|she|they"
+    r"|that|this|those)\b", re.I)
+# GUARDRAIL: words that signal a NEW topic owned by some domain. A message
+# containing any of these re-classifies normally even if it has a pronoun
+# ("what is the B.Tech fee?" after a faculty turn must go to admission).
+# Deliberately omits "research"/"teach" so faculty follow-ups like "what
+# about his research?" stay follow-ups. When in doubt, prefer
+# re-classification: the pronoun rule also caps length, since long
+# sentences read as standalone questions.
+_NEW_TOPIC_RE = re.compile(
+    r"\b(fee|fees|tuition|cost|hostel|admission|apply|application|"
+    r"eligib\w+|lateral|placement|package|ctc|recruit\w*|internship|"
+    r"salary|attendance|exams?|cgpa|scholarship|calendar|semester|"
+    r"timetable|ragging|polic(?:y|ies)|refund|ordinance|professor|"
+    r"faculty|dr\.)\b", re.I)
+_PRONOUN_FOLLOWUP_MAX_WORDS = 12
+
+
+def _followup_kind(question: str):
+    """Classify a message as a follow-up ("short"/"pronoun") or None.
+
+    "short": bare affirmations/continuations ("yes", "tell me more").
+    "pronoun": contains a back-reference pronoun, names no new domain
+    topic (guardrail above), and is short enough not to read as a
+    standalone question. Callers only use this WITH conversation context.
+    """
     q = question.strip().lower().rstrip("!.?")
-    if q in _AFFIRMATIONS:
-        return True
     words = q.split()
-    return len(words) <= 5 and any(
-        q.startswith(lead) for lead in _CONTINUATION_LEADS)
+    if q in _AFFIRMATIONS:
+        return "short"
+    # The new-topic guardrail applies to every rule below: a message that
+    # names another domain's subject re-classifies normally.
+    if _NEW_TOPIC_RE.search(q):
+        return None
+    if (_BACKREF_RE.search(q)
+            and len(words) <= _PRONOUN_FOLLOWUP_MAX_WORDS):
+        return "pronoun"
+    if len(words) <= 5 and any(
+            q.startswith(lead) for lead in _CONTINUATION_LEADS):
+        return "short"
+    return None
 
 
 def _fuse(question: str, routing: dict):
@@ -390,7 +480,8 @@ def answer(question: str, context: dict = None) -> dict:
     context = context or {}
     last_key = context.get("last_specialist")
     last_domain = get_domain(last_key) if last_key else None
-    if last_domain and _is_followup(question):
+    followup_kind = _followup_kind(question) if last_domain else None
+    if followup_kind:
         kwargs = {}
         if last_key == "faculty" and context.get("last_ayebot_session_id"):
             kwargs["session_id"] = context["last_ayebot_session_id"]
@@ -400,7 +491,9 @@ def answer(question: str, context: dict = None) -> dict:
             "specialist": last_domain["display_name"],
             "confidence": FOLLOWUP_CONFIDENCE,
             "sources": result.get("sources", []),
-            "route_reason": f"follow-up -> {last_key}",
+            "route_reason": (f"follow-up({followup_kind}) -> {last_key}"
+                             if followup_kind == "pronoun"
+                             else f"follow-up -> {last_key}"),
             "candidates": [],
             "multi_domains": [],
             "llm_confidence": None,
@@ -411,13 +504,25 @@ def answer(question: str, context: dict = None) -> dict:
             "ayebot_session_id": result.get("ayebot_session_id"),
         }
 
-    routing = classify(question)
+    if _bare_name_query(question):
+        # Deterministic clarify: a bare name could be a professor OR a
+        # placed student; the clarify band offers both as chips.
+        routing = {
+            "domain": "faculty",      # placeholder so the clarify band fires
+            "candidates": ["faculty", "careers"],
+            "multi_domains": [],
+            "confidence": BARE_NAME_CLARIFY_CONF,
+            "reason": ("bare person-name query — could be a professor "
+                       "(faculty) or a placed student (careers)"),
+        }
+        llm_conf, conf, top_sim = None, BARE_NAME_CLARIFY_CONF, None
+    else:
+        routing = classify(question)
+        llm_conf = routing["confidence"]
+        conf, top_sim, fuse_note = _fuse(question, routing)
+        if fuse_note:
+            routing["reason"] += f" [{fuse_note}]"
     domain = get_domain(routing["domain"])
-    llm_conf = routing["confidence"]
-
-    conf, top_sim, fuse_note = _fuse(question, routing)
-    if fuse_note:
-        routing["reason"] += f" [{fuse_note}]"
 
     candidates = routing["candidates"]
     multi = routing["multi_domains"]
