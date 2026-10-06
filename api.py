@@ -9,6 +9,8 @@ specialists); no secret is ever included in a response. Errors return a
 generic 500 body — no stack traces or internals to the client.
 """
 
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -21,12 +23,16 @@ import orchestrator
 
 app = FastAPI(title="Revibe API", version="0.1.0")
 
-# Local-dev backend: accept any localhost/127.0.0.1 port, so the Vite dev
-# server can move ports (Lovable rework no longer pins one) without CORS
-# preflights failing. Safe ONLY because this backend is for local dev; a
-# deployed instance must switch to an explicit allow_origins list.
+# Deployed origins come from ALLOWED_ORIGINS (comma-separated, e.g. the Static
+# Web Apps URL); unset means no deployed origin yet. The localhost regex stays
+# so the Vite dev server can move ports (Lovable rework no longer pins one)
+# without CORS preflights failing.
+_allowed_origins = [
+    o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
+]
 app.add_middleware(
     CORSMiddleware,
+    allow_origins=_allowed_origins,
     allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
