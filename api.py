@@ -84,5 +84,8 @@ def ask(req: AskRequest):
             # The question the last specialist answered; stitched into
             # stateless-RAG follow-ups ("from when till when?").
             "last_question": result.get("last_question"),
+            # Set on FAN-OUT turns: the domains that answered, so a
+            # continuation re-classifies WITH the previous question.
+            "last_domains": result.get("last_domains"),
         },
     }

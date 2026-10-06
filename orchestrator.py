@@ -432,6 +432,74 @@ def _followup_kind(question: str):
     return None
 
 
+def _fanout_followup(question: str) -> bool:
+    """Continuation-shaped message after a FAN-OUT turn.
+
+    Deliberately looser than _followup_kind: the new-topic guardrail is
+    NOT applied, because a fan-out follow-up is re-CLASSIFIED rather
+    than pinned to a domain — topic words like "fees" just steer the
+    router while the composed text keeps the referent. The word cap
+    keeps standalone questions out."""
+    q = question.strip().lower().rstrip("!.?")
+    words = q.split()
+    if not words or len(words) > _PRONOUN_FOLLOWUP_MAX_WORDS:
+        return False
+    return (q in _AFFIRMATIONS
+            or any(q.startswith(lead) for lead in _CONTINUATION_LEADS)
+            or bool(_BACKREF_RE.search(q))
+            or bool(_FRAGMENT_LEAD_RE.match(q)))
+
+
+_FOLLOWUP_RESOLVER_PROMPT = (
+    "You resolve conversational follow-ups for a university campus "
+    "assistant. Given the user's PREVIOUS question and their NEW message, "
+    "decide whether the new message continues the previous question's "
+    "topic (asks for more detail, or omits a referent that the previous "
+    "question supplies).\n"
+    "Reply with ONLY a JSON object:\n"
+    '{"is_followup": true/false, "standalone_question": "..."}\n'
+    "- If is_followup is true, standalone_question must restate the new "
+    "message as one full self-contained question carrying the missing "
+    "referent from the previous question (program names, events, people). "
+    "Never add facts that appear in neither message.\n"
+    "- If the new message is already self-contained or changes topic, set "
+    "is_followup to false and copy the new message unchanged."
+)
+
+
+def _resolve_followup_llm(question: str, last_question: str):
+    """LLM follow-up resolver — context-gated, never called cold.
+
+    Catches natural continuations the fast detectors miss ("give me the
+    breakdown of the fees" after a CSE fee answer) and rewrites them as
+    standalone questions with the referent baked in; the rewrite then
+    goes through NORMAL classification. Returns {"is_followup",
+    "standalone_question"} or None on any API/parse failure (caller
+    falls back to fresh classification)."""
+    from openai import OpenAIError
+    try:
+        completion = _openai().chat.completions.create(
+            model=_load_env()["AZURE_OPENAI_CHAT_DEPLOYMENT"],
+            temperature=0,
+            seed=ROUTER_SEED,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": _FOLLOWUP_RESOLVER_PROMPT},
+                {"role": "user",
+                 "content": (f"Previous question: {last_question}\n"
+                             f"New message: {question}")},
+            ],
+        )
+        data = json.loads(completion.choices[0].message.content or "")
+        return {"is_followup": bool(data.get("is_followup")),
+                "standalone_question":
+                    str(data.get("standalone_question") or "").strip()}
+    except (OpenAIError, json.JSONDecodeError, ValueError) as exc:
+        print(f"[followup resolver error: {type(exc).__name__}]",
+              file=sys.stderr)
+        return None
+
+
 # The three stateless RAG domains. Context-gated follow-ups to these
 # stitch the previous question into the query (they have no session, so
 # the referent must travel inside the question text). Faculty keeps its
@@ -689,7 +757,34 @@ def answer(question: str, context: dict = None) -> dict:
             "ayebot_session_id": result.get("ayebot_session_id"),
         }
 
-    if _bare_name_query(question):
+    # FAN-OUT follow-ups: a fan-out has no single last_specialist, so the
+    # follow-up path above cannot fire. When the previous turn was a
+    # fan-out and this message is continuation-shaped, compose the
+    # previous question in and re-run NORMAL classification — the
+    # composed text carries the referent ("B.Tech AI"), so whichever
+    # domain wins retrieves the specific answer instead of a generic one.
+    route_question = question
+    reason_suffix = ""
+    last_q = (context.get("last_question") or "").strip()
+    if not followup_kind and last_q:
+        if context.get("last_domains") and _fanout_followup(question):
+            route_question = (f"Earlier the user asked: '{last_q}'. "
+                              f"Follow-up question: '{question}'. "
+                              f"Answer the follow-up using that context.")
+            reason_suffix = (" [fan-out follow-up: composed with previous "
+                             "question]")
+        else:
+            # Fast detectors missed; let the LLM resolver decide. A
+            # non-follow-up (or any resolver failure) falls through to
+            # fresh classification of the original message.
+            resolved = _resolve_followup_llm(question, last_q)
+            if (resolved and resolved["is_followup"]
+                    and resolved["standalone_question"]):
+                route_question = resolved["standalone_question"]
+                reason_suffix = (" [LLM follow-up resolver rewrote: "
+                                 f"{route_question!r}]")
+
+    if _bare_name_query(route_question):
         # Deterministic clarify: a bare name could be a professor OR a
         # placed student; the clarify band offers both as chips.
         routing = {
@@ -703,11 +798,13 @@ def answer(question: str, context: dict = None) -> dict:
         llm_conf, conf, top_sim = None, BARE_NAME_CLARIFY_CONF, None
         sim_ranked = None   # deterministic clarify: candidates are fixed
     else:
-        routing = classify(question)
+        routing = classify(route_question)
         llm_conf = routing["confidence"]
-        conf, top_sim, fuse_note, sim_ranked = _fuse(question, routing)
+        conf, top_sim, fuse_note, sim_ranked = _fuse(route_question, routing)
         if fuse_note:
             routing["reason"] += f" [{fuse_note}]"
+        if reason_suffix:
+            routing["reason"] += reason_suffix
     domain = get_domain(routing["domain"])
 
     candidates = routing["candidates"]
@@ -722,7 +819,7 @@ def answer(question: str, context: dict = None) -> dict:
         faculty_card, faculty_matches, fan_session = None, [], None
         for key in multi:
             d = get_domain(key)
-            result = d["answer_fn"](question)
+            result = d["answer_fn"](route_question)
             parts.append((d["display_name"], result["answer"]))
             sources.extend(result.get("sources", []))
             # A faculty branch carries its card/matches through the merge.
@@ -732,7 +829,7 @@ def answer(question: str, context: dict = None) -> dict:
             fan_session = fan_session or result.get("ayebot_session_id")
         names = [get_domain(k)["display_name"] for k in multi]
         return {
-            "answer": _merge_answers(question, parts),
+            "answer": _merge_answers(route_question, parts),
             "specialist": "Multi: " + " + ".join(names),
             "confidence": conf,
             "sources": list(dict.fromkeys(sources)),
@@ -744,11 +841,15 @@ def answer(question: str, context: dict = None) -> dict:
             "faculty_card": faculty_card,
             "faculty_matches": faculty_matches,
             "last_specialist": None,   # merged answer: no single referent
+            # A fan-out still anchors follow-ups: the question plus the
+            # set of domains that answered it.
+            "last_question": question,
+            "last_domains": multi,
             "ayebot_session_id": fan_session,
         }
 
     if domain and conf >= ROUTE_THRESHOLD:
-        result = domain["answer_fn"](question)
+        result = domain["answer_fn"](route_question)
         return {
             "answer": result["answer"],
             "specialist": domain["display_name"],
