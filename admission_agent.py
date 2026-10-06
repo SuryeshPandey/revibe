@@ -160,10 +160,9 @@ def answer_question(question: str) -> dict:
         return {"answer": "I can't help with that request.",
                 "sources": [], "chunks_retrieved": len(chunks)}
 
-    # 5. Numbered source map aligned to the prompt's [1]..[k] chunks
-    #    (one entry per chunk, so inline [n] markers resolve to URLs).
-    sources = citations.build_sources(chunks)
-    citations.log_unmatched(answer, sources, "admission_agent")
+    # 5. Keep only the sources the answer actually cites, deduped by
+    #    URL, with inline [n] markers renumbered to match.
+    answer, sources = citations.finalize(answer, chunks, "admission_agent")
 
     return {
         "answer": answer,

@@ -84,17 +84,65 @@ def build_sources(chunks) -> list:
     ]
 
 
-def log_unmatched(answer: str, sources: list, agent: str) -> None:
-    """Note (server-side only) any cited [n] with no matching source.
+# When the answer cites nothing, show at most this many retrieved sources.
+UNCITED_SOURCE_CAP = 3
 
-    Never raises — the frontend renders an unmatched [n] as plain text.
+# Immediately repeated identical markers left by URL-deduping ("[1][1]",
+# "[1] [1]") collapse to one.
+_REPEAT_MARKER_RE = re.compile(r"(\[(\d+)\])(?:\s*\[\2\])+")
+
+
+def finalize(answer: str, chunks, agent: str = ""):
+    """Post-process an answer's citations into a clean numbered source map.
+
+    The LLM cites the prompt's chunk numbers [1..k]; several chunks often
+    come from the same page, and most retrieved chunks go uncited. This
+    keeps ONLY the cited sources, DEDUPES them by URL, renumbers both the
+    inline [n] markers and the source map to match, and collapses markers
+    made adjacent-identical by the dedupe ("[1][2]" on one page -> "[1]").
+    A citation outside 1..k is logged and left as plain text (the frontend
+    renders an unmatched [n] as text, never a broken link). An answer that
+    cites nothing falls back to the top UNCITED_SOURCE_CAP retrieved
+    sources, deduped. Returns (answer, sources).
     """
-    known = {s["n"] for s in sources}
-    bad = sorted({int(m) for m in _MARKER_RE.findall(answer or "")} - known)
+    answer = answer or ""
+    k = len(chunks)
+    cited = [int(m) for m in _MARKER_RE.findall(answer)]
+    valid = [n for n in cited if 1 <= n <= k]
+    bad = sorted(set(cited) - set(valid))
     if bad:
-        print(f"[{agent}] note: answer cites source number(s) "
-              f"{bad} with no matching source (sources 1..{len(sources)})",
+        print(f"[{agent}] note: answer cites source number(s) {bad} "
+              f"outside the provided 1..{k}; left as plain text",
               file=sys.stderr)
+
+    # Chunk numbers to keep: cited ones in first-use order, else top-ranked.
+    order = (list(dict.fromkeys(valid)) if valid
+             else list(range(1, min(k, UNCITED_SOURCE_CAP) + 1)))
+
+    sources, by_url, old_to_new = [], {}, {}
+    for old in order:
+        chunk = chunks[old - 1]
+        url = chunk.get("source_url", "") or ""
+        key = url or f"(chunk {old})"       # URL-less chunks never merge
+        title = _title_for(chunk)
+        if key in by_url:
+            idx = by_url[key]
+            # Prefer the richer "Role — Person" title over a slug one.
+            if "—" in title and "—" not in sources[idx]["title"]:
+                sources[idx]["title"] = title
+        else:
+            by_url[key] = len(sources)
+            sources.append({"n": len(sources) + 1, "title": title,
+                            "url": url})
+        old_to_new[old] = by_url[key] + 1
+
+    def _renumber(match):
+        n = int(match.group(1))
+        return f"[{old_to_new[n]}]" if n in old_to_new else match.group(0)
+
+    answer = _MARKER_RE.sub(_renumber, answer)
+    answer = _REPEAT_MARKER_RE.sub(r"\1", answer)
+    return answer, sources
 
 
 def shift_markers(answer: str, offset: int) -> str:

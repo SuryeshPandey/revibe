@@ -656,7 +656,9 @@ def _fuse(question: str, routing: dict):
     llm_conf = routing["confidence"]
     chosen = routing["domain"]
     if not get_domain(chosen):
-        return llm_conf, None, "", None  # "none"/invalid: nothing to fuse
+        # "none"/invalid: nothing to fuse
+        return llm_conf, None, "", None, {
+            "llm": llm_conf, "sim_norm": None, "agreement": None}
 
     try:
         sims = domain_similarities(
@@ -665,7 +667,8 @@ def _fuse(question: str, routing: dict):
         print(f"[openai error during similarity: {type(exc).__name__}]",
               file=sys.stderr)
         return (llm_conf, None,
-                "sim signal unavailable; using LLM conf only", None)
+                "sim signal unavailable; using LLM conf only", None, {
+                    "llm": llm_conf, "sim_norm": None, "agreement": None})
 
     sim_top = max(sims, key=sims.get)
     raw = sims[chosen]
@@ -674,7 +677,9 @@ def _fuse(question: str, routing: dict):
 
     agree_set = {chosen, *routing["candidates"], *routing["multi_domains"]}
     note = f"sim({chosen})={raw:.2f}, top-sim={sim_top}"
+    agreement = "agree"
     if sim_top not in agree_set:
+        agreement = "disagree"
         fused *= DISAGREEMENT_PENALTY
         note += (f" — DISAGREEMENT: embedding favors '{sim_top}' "
                  f"({sims[sim_top]:.2f}); penalty applied")
@@ -684,7 +689,8 @@ def _fuse(question: str, routing: dict):
         if floored > fused:
             fused = floored
             note += " — agreement floor applied (low-sim proper-noun query)"
-    return fused, raw, note, sorted(sims.items(), key=lambda kv: -kv[1])
+    return fused, raw, note, sorted(sims.items(), key=lambda kv: -kv[1]), {
+        "llm": llm_conf, "sim_norm": norm, "agreement": agreement}
 
 
 # A clarify-band question is "genuinely cross-domain" when the embedding
@@ -716,6 +722,76 @@ def _enrich_clarify_candidates(routing, candidates, sim_ranked):
     return base
 
 
+def _confidence_detail(fused, llm_conf=None, sim_norm=None, agreement=None,
+                       note=""):
+    """The /ask `confidence_detail` payload: the fused score plus the two
+    signals it was fused FROM, and whether they agreed. Values that don't
+    apply on a given path (deterministic rules, follow-ups, faculty) stay
+    null with agreement "n/a" — the UI then shows only the fused number."""
+    return {
+        "fused": round(fused, 3) if fused is not None else None,
+        "llm_confidence": (round(llm_conf, 3)
+                           if llm_conf is not None else None),
+        "embedding_similarity": (round(sim_norm, 3)
+                                 if sim_norm is not None else None),
+        "agreement": agreement if agreement in ("agree", "disagree") else "n/a",
+        "note": note,
+    }
+
+
+def _fused_note(agreement, band: str) -> str:
+    """Human-readable one-liner for the confidence popout."""
+    if agreement == "disagree":
+        return ("Signals disagreed — clarified instead of guessing"
+                if band == "clarify"
+                else "Signals disagreed — confidence penalized")
+    if agreement == "agree":
+        return "LLM and meaning-match agree"
+    return "Single-signal routing (no fusion on this path)"
+
+
+# --------------------------------------------------------------------------- #
+# Greeting detection (pre-routing)                                             #
+# --------------------------------------------------------------------------- #
+# A message that is ONLY a greeting/thanks gets a warm hello instead of the
+# GENERAL domain-list fallback. Context-gated by construction: every token
+# must come from the greeting vocabulary, so "hi what's the B.Tech fee?"
+# ("what's", "fee" are not greeting words) routes normally.
+_GREETING_CORE = {
+    "hello", "hi", "hey", "heya", "hiya", "yo", "namaste", "greetings",
+    "morning", "afternoon", "evening", "thanks", "thank", "thankyou",
+    "thx", "ty", "welcome",
+}
+_GREETING_FILLER = {
+    "good", "you", "there", "all", "team", "revibe", "bot", "dear", "very",
+    "much", "a", "lot", "so", "and", "bye", "goodbye", "ok", "okay",
+}
+_THANKS_WORDS = {"thanks", "thank", "thankyou", "thx", "ty"}
+
+GREETING_REPLY = (
+    "Hey! I'm Revibe, your campus assistant. I can help with admissions & "
+    "fees, placements & careers, academics & policies, and faculty lookup. "
+    "What would you like to know?"
+)
+THANKS_REPLY = (
+    "You're welcome! If there's anything else — admissions & fees, "
+    "placements & careers, academics & policies, or faculty — just ask."
+)
+
+
+def _greeting_kind(question: str):
+    """'greeting' / 'thanks' when the message is ONLY pleasantries, else None."""
+    tokens = re.findall(r"[a-z']+", question.lower())
+    if not tokens or len(tokens) > 6:
+        return None
+    toks = {t.strip("'") for t in tokens}
+    if not toks & _GREETING_CORE:
+        return None
+    if not toks <= (_GREETING_CORE | _GREETING_FILLER):
+        return None
+    return "thanks" if toks & _THANKS_WORDS else "greeting"
+
+
 def answer(question: str, context: dict = None) -> dict:
     """Route a question through the band policy, on fused confidence.
 
@@ -731,6 +807,32 @@ def answer(question: str, context: dict = None) -> dict:
     chosen domain instead of classifying the bare domain word.
     """
     context = context or {}
+
+    # Greetings/thanks short-circuit BEFORE routing: a pleasantry gets a
+    # warm reply, not the GENERAL domain-list fallback. Conversation
+    # context (last specialist/question/session) is passed through
+    # untouched so "thanks" mid-thread doesn't break follow-ups.
+    greet = _greeting_kind(question)
+    if greet:
+        return {
+            "answer": THANKS_REPLY if greet == "thanks" else GREETING_REPLY,
+            "specialist": "General",
+            "confidence": 1.0,
+            "sources": [],
+            "route_reason": f"{greet} — pre-routing pleasantry reply",
+            "candidates": [],
+            "multi_domains": [],
+            "llm_confidence": None,
+            "top_sim": None,
+            "confidence_detail": _confidence_detail(
+                1.0, note="Greeting — no routing needed"),
+            "faculty_card": None,
+            "faculty_matches": [],
+            "last_specialist": context.get("last_specialist"),
+            "last_question": context.get("last_question"),
+            "last_domains": context.get("last_domains"),
+            "ayebot_session_id": context.get("last_ayebot_session_id"),
+        }
 
     # Answering a CLARIFY in text ("faculty", "faculty lookup",
     # "placements") — recover the question that triggered the clarify.
@@ -748,6 +850,9 @@ def answer(question: str, context: dict = None) -> dict:
             "answer": result["answer"],
             "specialist": chosen["display_name"],
             "confidence": CLARIFY_ANSWER_CONFIDENCE,
+            "confidence_detail": _confidence_detail(
+                CLARIFY_ANSWER_CONFIDENCE,
+                note="Clarify answered — routed to the chosen domain"),
             "sources": result.get("sources", []),
             "route_reason": (f"clarify-answer -> {choice}; re-ran "
                              f"original question {original_q!r}"),
@@ -798,6 +903,9 @@ def answer(question: str, context: dict = None) -> dict:
             "answer": result["answer"],
             "specialist": last_domain["display_name"],
             "confidence": FOLLOWUP_CONFIDENCE,
+            "confidence_detail": _confidence_detail(
+                FOLLOWUP_CONFIDENCE,
+                note="Follow-up — continued with the previous specialist"),
             "sources": result.get("sources", []),
             "route_reason": reason,
             "candidates": [],
@@ -855,7 +963,7 @@ def answer(question: str, context: dict = None) -> dict:
                        "academics" + reason_suffix),
         }
         llm_conf, conf, top_sim = None, LEADERSHIP_ROUTE_CONF, None
-        sim_ranked = None   # deterministic route: no fusion signals
+        sim_ranked, fuse_detail = None, None  # deterministic: no fusion
     elif _bare_name_query(route_question):
         # Deterministic clarify: a bare name could be a professor OR a
         # placed student; the clarify band offers both as chips.
@@ -868,11 +976,12 @@ def answer(question: str, context: dict = None) -> dict:
                        "(faculty) or a placed student (careers)"),
         }
         llm_conf, conf, top_sim = None, BARE_NAME_CLARIFY_CONF, None
-        sim_ranked = None   # deterministic clarify: candidates are fixed
+        sim_ranked, fuse_detail = None, None  # deterministic: no fusion
     else:
         routing = classify(route_question)
         llm_conf = routing["confidence"]
-        conf, top_sim, fuse_note, sim_ranked = _fuse(route_question, routing)
+        conf, top_sim, fuse_note, sim_ranked, fuse_detail = _fuse(
+            route_question, routing)
         if fuse_note:
             routing["reason"] += f" [{fuse_note}]"
         if reason_suffix:
@@ -910,6 +1019,13 @@ def answer(question: str, context: dict = None) -> dict:
             "answer": _merge_answers(route_question, parts),
             "specialist": "Multi: " + " + ".join(names),
             "confidence": conf,
+            "confidence_detail": _confidence_detail(
+                conf, **(fuse_detail and {
+                    "llm_conf": fuse_detail["llm"],
+                    "sim_norm": fuse_detail["sim_norm"],
+                    "agreement": fuse_detail["agreement"]} or {}),
+                note=_fused_note(
+                    fuse_detail and fuse_detail["agreement"], "route")),
             # Already globally renumbered; duplicates are kept so every
             # inline [n] resolves (two chunks of one doc = two entries).
             "sources": sources,
@@ -934,6 +1050,14 @@ def answer(question: str, context: dict = None) -> dict:
             "answer": result["answer"],
             "specialist": domain["display_name"],
             "confidence": conf,
+            "confidence_detail": _confidence_detail(
+                conf, **(fuse_detail and {
+                    "llm_conf": fuse_detail["llm"],
+                    "sim_norm": fuse_detail["sim_norm"],
+                    "agreement": fuse_detail["agreement"]} or {}),
+                note=("Deterministic rule — leadership/role query"
+                      if fuse_detail is None else
+                      _fused_note(fuse_detail["agreement"], "route"))),
             "sources": result.get("sources", []),
             "route_reason": routing["reason"],
             "candidates": candidates,
@@ -958,6 +1082,18 @@ def answer(question: str, context: dict = None) -> dict:
                                                 sim_ranked)
         cand_domains = [get_domain(c) for c in candidates] or [domain]
         names = [d["display_name"] for d in cand_domains if d]
+        # Popout detail: with 2+ chips the two signals read the question
+        # differently (hard disagreement or an embedding near-tie) — that
+        # IS the disagreement we surface. One chip = just low confidence.
+        if fuse_detail is None:
+            clarify_agreement = None
+            clarify_note = "Ambiguous name — asked which kind of person"
+        elif len(candidates) > 1:
+            clarify_agreement = "disagree"
+            clarify_note = "Signals disagreed — clarified instead of guessing"
+        else:
+            clarify_agreement = fuse_detail["agreement"]
+            clarify_note = "Low confidence — asked before guessing"
         if len(names) > 1:
             listed = ", ".join(names[:-1]) + f", or {names[-1]}"
             prompt_line = f"Do you mean {listed}, or something else?"
@@ -969,6 +1105,12 @@ def answer(question: str, context: dict = None) -> dict:
                        f"place. {prompt_line}"),
             "specialist": "Clarify",
             "confidence": conf,
+            "confidence_detail": _confidence_detail(
+                conf,
+                llm_conf=fuse_detail["llm"] if fuse_detail else None,
+                sim_norm=fuse_detail["sim_norm"] if fuse_detail else None,
+                agreement=clarify_agreement,
+                note=clarify_note),
             "sources": [],
             "route_reason": routing["reason"],
             "candidates": candidates,
@@ -996,6 +1138,12 @@ def answer(question: str, context: dict = None) -> dict:
         ),
         "specialist": "General",
         "confidence": conf,
+        "confidence_detail": _confidence_detail(
+            conf, **(fuse_detail and {
+                "llm_conf": fuse_detail["llm"],
+                "sim_norm": fuse_detail["sim_norm"],
+                "agreement": fuse_detail["agreement"]} or {}),
+            note="Out of scope — no campus domain matched"),
         "sources": [],
         "route_reason": routing["reason"],
         "candidates": candidates,

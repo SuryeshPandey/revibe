@@ -78,6 +78,13 @@ def ask(req: AskRequest):
         # REPLACES the old flat URL list; normalize() also wraps any
         # legacy flat list (e.g. the faculty adapter) into the same shape.
         "sources": citations.normalize(result["sources"]),
+        # Routing transparency: fused confidence plus the two signals it
+        # was fused from and whether they agreed. Paths without fusion
+        # (follow-ups, deterministic rules) carry nulls + "n/a".
+        "confidence_detail": result.get("confidence_detail") or {
+            "fused": result["confidence"], "llm_confidence": None,
+            "embedding_similarity": None, "agreement": "n/a", "note": "",
+        },
         "candidates": result.get("candidates", []),
         "multi_domains": result.get("multi_domains", []),
         "route_reason": result.get("route_reason", ""),
