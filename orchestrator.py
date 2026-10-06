@@ -21,6 +21,7 @@ import sys
 
 from dotenv import load_dotenv
 
+import citations
 from domains import DOMAINS, get_domain
 
 # --------------------------------------------------------------------------- #
@@ -75,6 +76,14 @@ CLARIFY_ANSWER_CONFIDENCE = 0.90
 # forced into the CLARIFY band with both candidates, deterministically
 # (no LLM call). This confidence sits inside the clarify band.
 BARE_NAME_CLARIFY_CONF = 0.55
+# Leadership/authority queries ("who is the dean of SCSET?") route
+# deterministically to academics, where the leadership data lives. This
+# must be deterministic: the LLM router classifies dean/registrar/VC
+# questions as faculty (~0.85-0.90) and the embedding agrees, so without
+# an override they either mis-route to Ayebot or fall into the bare-name
+# clarify ("dean"/"scset" are out-of-vocabulary, so the name heuristic
+# reads them as a person's name). Sits inside the ROUTE band.
+LEADERSHIP_ROUTE_CONF = 0.90
 
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
@@ -233,8 +242,10 @@ def _merge_answers(question: str, parts) -> str:
         "Combine these grounded answers into one coherent response "
         "addressing all parts of the user's question. Keep all facts and "
         "figures exactly as given. Do NOT add any information not in the "
-        "provided answers. Preserve citations. If one of the answers says "
-        "no information was found for its part, state that honestly."
+        "provided answers. Preserve the bracketed citation markers like "
+        "[3] EXACTLY as they appear — never renumber, merge, or invent "
+        "them. If one of the answers says no information was found for "
+        "its part, state that honestly."
     )
     try:
         completion = _openai().chat.completions.create(
@@ -337,6 +348,45 @@ def _looks_like_person_query(question: str) -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# Leadership/authority detection (routes to academics, PRE-EMPTS bare-name)   #
+# --------------------------------------------------------------------------- #
+# University office-bearer ROLES. A question that names one of these is about
+# who holds a position, not about a professor's research (faculty) or a
+# placed student (careers) — the leadership bios live in the academics index.
+# Checked BEFORE _bare_name_query so "who is the dean of SCSET?" never falls
+# into the faculty/careers clarify. A bare chancellor/dean word match is
+# deliberate: "is Mandeep Mittal the dean of School of AI?" must also come
+# here (to be corrected from the data), and "chancellor" alone covers
+# vice/pro chancellor. "head of" is constrained to school/department-shaped
+# objects (plus Bennett school acronyms) so phrases like "head of placements
+# cell" don't get captured.
+_LEADERSHIP_ROLE_RE = re.compile(
+    r"\b(?:"
+    r"deans?"                        # dean of SCSET / R&D dean / dean of academic affairs
+    r"|registrar"
+    r"|chancellors?"                 # also matches vice/pro chancellor
+    r"|provost"
+    r"|hod|h\.o\.d\.?"
+    r"|heads?\s+of\s+(?:the\s+)?(?:\w+[\s-]+){0,4}(?:school|department|dept|institution)"
+    r"|heads?\s+of\s+(?:soai|scset|sod|seas|sol|sola|som|tsom)"
+    r"|controller\s+of\s+exam\w*"
+    r"|cfo|chief\s+financial\s+officer"
+    r"|coo|chief\s+operating\s+officer"
+    r"|director[\s,-]*(?:of\s+)?\(?cie\)?(?!\w)|cie\s+director"
+    r"|vice[\s-]*president|vp"
+    r"|iqac"
+    r"|office\s+bearers?"
+    r"|university\s+leadership"
+    r"|leadership\s+(?:team|of\s+(?:the\s+)?(?:university|bennett))"
+    r")\b", re.I)
+
+
+def _leadership_query(question: str) -> bool:
+    """True when the question mentions a university leadership role."""
+    return bool(_LEADERSHIP_ROLE_RE.search(question))
+
+
+# --------------------------------------------------------------------------- #
 # Bare person-name detection (forces CLARIFY between faculty and careers)     #
 # --------------------------------------------------------------------------- #
 # Disambiguating signals: when present, the query routes normally instead of
@@ -358,7 +408,13 @@ def _bare_name_query(question: str) -> bool:
     name (outside the registry vocabulary — single first names like "who
     is abhay" count too) and NOTHING in the message says whether X is a
     professor (faculty) or a placed student (careers). Those queries are
-    genuinely ambiguous and must clarify."""
+    genuinely ambiguous and must clarify.
+
+    Deliberately stays a TWO-chip clarify (faculty/careers) even though a
+    bare name could also be a dean: leadership queries that actually name
+    a role are intercepted by _leadership_query before this runs, and a
+    third "Academics & Policies" chip on every stray name would read as
+    policy, not people, and mislead for ordinary student/professor names."""
     q = question.strip()
     if _FACULTY_SIGNAL_RE.search(q) or _CAREERS_SIGNAL_RE.search(q):
         return False
@@ -784,7 +840,23 @@ def answer(question: str, context: dict = None) -> dict:
                 reason_suffix = (" [LLM follow-up resolver rewrote: "
                                  f"{route_question!r}]")
 
-    if _bare_name_query(route_question):
+    if _leadership_query(route_question):
+        # Deterministic route: leadership/office-bearer questions go to
+        # academics (where the leadership bios live). Takes precedence
+        # over the bare-name clarify — "who is the dean of SCSET?" is a
+        # role question, not an ambiguous person name.
+        routing = {
+            "domain": "academics",
+            "candidates": ["academics"],
+            "multi_domains": [],
+            "confidence": LEADERSHIP_ROUTE_CONF,
+            "reason": ("leadership/authority query — university "
+                       "leadership and office-bearer data lives in "
+                       "academics" + reason_suffix),
+        }
+        llm_conf, conf, top_sim = None, LEADERSHIP_ROUTE_CONF, None
+        sim_ranked = None   # deterministic route: no fusion signals
+    elif _bare_name_query(route_question):
         # Deterministic clarify: a bare name could be a professor OR a
         # placed student; the clarify band offers both as chips.
         routing = {
@@ -820,8 +892,14 @@ def answer(question: str, context: dict = None) -> dict:
         for key in multi:
             d = get_domain(key)
             result = d["answer_fn"](route_question)
-            parts.append((d["display_name"], result["answer"]))
-            sources.extend(result.get("sources", []))
+            # Each specialist numbers its own sources [1..k]; shift this
+            # part's inline markers and source map past the sources already
+            # accumulated so numbers stay unique across the merged answer.
+            part_sources = citations.normalize(result.get("sources", []))
+            offset = len(sources)
+            parts.append((d["display_name"],
+                          citations.shift_markers(result["answer"], offset)))
+            sources.extend(citations.shift_sources(part_sources, offset))
             # A faculty branch carries its card/matches through the merge.
             faculty_card = faculty_card or result.get("faculty_card")
             faculty_matches = faculty_matches or result.get(
@@ -832,7 +910,9 @@ def answer(question: str, context: dict = None) -> dict:
             "answer": _merge_answers(route_question, parts),
             "specialist": "Multi: " + " + ".join(names),
             "confidence": conf,
-            "sources": list(dict.fromkeys(sources)),
+            # Already globally renumbered; duplicates are kept so every
+            # inline [n] resolves (two chunks of one doc = two entries).
+            "sources": sources,
             "route_reason": routing["reason"],
             "candidates": [],
             "multi_domains": multi,
@@ -954,8 +1034,8 @@ def main() -> int:
             print("\n" + result["answer"])
             if result["sources"]:
                 print("\nSources:")
-                for url in result["sources"]:
-                    print(f"  - {url}")
+                for s in citations.normalize(result["sources"]):
+                    print(f"  [{s['n']}] {s['title']} — {s['url']}")
         except Exception as exc:
             print(f"\n[error] {type(exc).__name__}: {exc}")
     return 0

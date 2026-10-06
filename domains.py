@@ -64,16 +64,23 @@ DOMAINS = [
             "Academic calendar and semester dates, exam schedules and exam "
             "rules, attendance requirements, CGPA and grading, scholarship "
             "ELIGIBILITY and CRITERIA (which scholarships exist, who "
-            "qualifies, CGPA needed to keep one - NOT fee amounts), and "
+            "qualifies, CGPA needed to keep one - NOT fee amounts), "
             "university policies and ordinances: anti-ragging, discipline "
             "and conduct, hostel standing orders, unfair means, internship "
-            "policy rules."
+            "policy rules. Also UNIVERSITY LEADERSHIP and office bearers - "
+            "who holds which role or designation: the chancellor, vice "
+            "chancellor, pro chancellor, registrar, deans of schools, "
+            "heads of departments, provost, CFO, COO, controller of "
+            "examinations, vice presidents, and their profiles and "
+            "backgrounds."
         ),
         "examples": [
             "What is the minimum attendance for exams?",
             "When does the Fall semester start?",
             "What CGPA do I need to keep my scholarship?",
             "What happens if I'm caught using unfair means?",
+            "Who is the dean of SCSET?",
+            "Who is the vice chancellor of Bennett?",
         ],
         "answer_fn": academics_agent.answer_question,
     },

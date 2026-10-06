@@ -67,6 +67,11 @@ CASES = [
          domain="academics"),
     dict(q="When are the end semester exams?", band="ROUTE",
          domain="academics"),
+    # Leadership/office-bearer questions route deterministically to
+    # academics (the leadership bios live in the academics index), taking
+    # precedence over the bare-name faculty/careers clarify.
+    dict(q="who is the dean of SCSET?", band="ROUTE", domain="academics"),
+    dict(q="who is the registrar?", band="ROUTE", domain="academics"),
     # --- ROUTE: faculty (Ayebot) ----------------------------------------------
     dict(q="Where does Dr. Mandeep Mittal sit?", band="ROUTE",
          domain="faculty"),
