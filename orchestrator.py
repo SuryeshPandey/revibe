@@ -432,6 +432,45 @@ def _followup_kind(question: str):
     return None
 
 
+# The three stateless RAG domains. Context-gated follow-ups to these
+# stitch the previous question into the query (they have no session, so
+# the referent must travel inside the question text). Faculty keeps its
+# session-based path.
+_RAG_KEYS = {"admission", "careers", "academics"}
+
+# Fragment-shaped continuations that name no referent at all ("from when
+# till when?", "how long?", "which company?"). Only meaningful WITH a
+# prior RAG turn — answer() gates this on last_specialist being a RAG
+# domain, so cold-start routing never sees it.
+_FRAGMENT_LEAD_RE = re.compile(
+    r"(?i)^\s*(?:"
+    r"(?:from|till|until|since|by)\s+(?:when|what|which)\b"
+    r"|how\s+(?:long|many|much)\b"
+    r"|which\s+\w+"
+    r"|the\s+next\s+one\b"
+    r"|more\s+on\s+that\b"
+    r"|what\s+time\b"
+    r"|when\s+(?:till|until|to|does\s+it)\b"
+    r")")
+_FRAGMENT_FOLLOWUP_MAX_WORDS = 8
+
+
+def _rag_fragment_followup(question: str) -> bool:
+    """Short referent-free fragment that continues the previous RAG turn.
+
+    The new-topic guardrail wins: "which scholarships?" names a domain
+    subject and re-classifies normally. When in doubt, prefer
+    re-classification (the word cap keeps full sentences out)."""
+    q = question.strip().lower().rstrip("!.?")
+    # The guardrail regex lists singular topic words; also check a
+    # de-pluralized copy so "which scholarships?" re-classifies too.
+    singular = re.sub(r"s\b", "", q)
+    if _NEW_TOPIC_RE.search(q) or _NEW_TOPIC_RE.search(singular):
+        return False
+    return (len(q.split()) <= _FRAGMENT_FOLLOWUP_MAX_WORDS
+            and bool(_FRAGMENT_LEAD_RE.match(q)))
+
+
 # Ayebot (faculty) asks its OWN numbered follow-ups ("Multiple professors
 # match 'Abhay' — 1. ... 2. ... Which did you mean?") and expects a short
 # selection reply. The WHOLE message must be the selection ("2", "first",
@@ -569,12 +608,18 @@ def answer(question: str, context: dict = None) -> dict:
             "faculty_card": result.get("faculty_card"),
             "faculty_matches": result.get("faculty_matches", []),
             "last_specialist": choice,
+            "last_question": original_q,
             "ayebot_session_id": result.get("ayebot_session_id"),
         }
 
     last_key = context.get("last_specialist")
     last_domain = get_domain(last_key) if last_key else None
     followup_kind = _followup_kind(question) if last_domain else None
+    # RAG-only: fragment continuations ("from when till when?") that the
+    # general detector misses. Gated on a prior RAG turn.
+    if (not followup_kind and last_key in _RAG_KEYS
+            and _rag_fragment_followup(question)):
+        followup_kind = "fragment"
     # Faculty-only: a selection reply to Ayebot's own numbered question
     # goes back to the SAME Ayebot session for it to resolve.
     if (not followup_kind and last_key == "faculty"
@@ -587,15 +632,25 @@ def answer(question: str, context: dict = None) -> dict:
             kwargs["session_id"] = context["last_ayebot_session_id"]
         reply = (_selection_phrase(question) if followup_kind == "selection"
                  else question)
+        reason = (f"follow-up({followup_kind}) -> {last_key}"
+                  if followup_kind in ("pronoun", "selection", "fragment")
+                  else f"follow-up -> {last_key}")
+        # RAG specialists are stateless: stitch the previous question in
+        # so their retrieval + grounded prompt have the referent. Faculty
+        # keeps its session-based path (Ayebot holds the referent).
+        last_q = (context.get("last_question") or "").strip()
+        if last_key in _RAG_KEYS and last_q:
+            reply = (f"Earlier the user asked: '{last_q}'. "
+                     f"Follow-up question: '{question}'. "
+                     f"Answer the follow-up using that context.")
+            reason += " [stitched previous question]"
         result = last_domain["answer_fn"](reply, **kwargs)
         return {
             "answer": result["answer"],
             "specialist": last_domain["display_name"],
             "confidence": FOLLOWUP_CONFIDENCE,
             "sources": result.get("sources", []),
-            "route_reason": (f"follow-up({followup_kind}) -> {last_key}"
-                             if followup_kind in ("pronoun", "selection")
-                             else f"follow-up -> {last_key}"),
+            "route_reason": reason,
             "candidates": [],
             "multi_domains": [],
             "llm_confidence": None,
@@ -603,6 +658,9 @@ def answer(question: str, context: dict = None) -> dict:
             "faculty_card": result.get("faculty_card"),
             "faculty_matches": result.get("faculty_matches", []),
             "last_specialist": last_key,
+            # Keep the ANCHOR question across a follow-up chain so "and
+            # after that?" still stitches against the original referent.
+            "last_question": last_q or question,
             "ayebot_session_id": result.get("ayebot_session_id"),
         }
 
@@ -680,6 +738,9 @@ def answer(question: str, context: dict = None) -> dict:
             "faculty_card": result.get("faculty_card"),
             "faculty_matches": result.get("faculty_matches", []),
             "last_specialist": routing["domain"],
+            # Round-tripped so the NEXT turn can stitch a stateless-RAG
+            # follow-up against this question.
+            "last_question": question,
             "ayebot_session_id": result.get("ayebot_session_id"),
         }
 

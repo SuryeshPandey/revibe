@@ -83,5 +83,8 @@ def ask(req: AskRequest):
             # Set on CLARIFY responses: {original_question, candidates}.
             # The next /ask can answer the clarify by naming a candidate.
             "pending_clarify": result.get("pending_clarify"),
+            # The question the last specialist answered; stitched into
+            # stateless-RAG follow-ups ("from when till when?").
+            "last_question": result.get("last_question"),
         },
     }
