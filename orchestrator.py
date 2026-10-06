@@ -62,6 +62,9 @@ DISAGREEMENT_PENALTY = 0.85
 # router's confidence. The disagreement penalty stays global.
 AGREEMENT_FLOOR_LLM_CONF = 0.85
 AGREEMENT_FLOOR_MARGIN = 0.10   # fused >= llm_conf - this margin
+# Context-gated follow-ups ("yes", "tell me more" after a specialist answer)
+# skip classification and return to the previous specialist.
+FOLLOWUP_CONFIDENCE = 0.75
 
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
@@ -312,6 +315,27 @@ def _looks_like_person_query(question: str) -> bool:
     return False
 
 
+_AFFIRMATIONS = {
+    "yes", "yeah", "yep", "sure", "ok", "okay", "please", "yes please",
+    "please do", "go on", "go ahead", "continue", "tell me more", "more",
+    "why", "how", "how so", "and then", "what else",
+}
+_CONTINUATION_LEADS = (
+    "what about", "how about", "and ", "also ", "it ", "they ", "them ",
+    "their ", "he ", "she ", "his ", "her ", "that ", "those ", "this ",
+)
+
+
+def _is_followup(question: str) -> bool:
+    """Short continuation/affirmation that only makes sense with context."""
+    q = question.strip().lower().rstrip("!.?")
+    if q in _AFFIRMATIONS:
+        return True
+    words = q.split()
+    return len(words) <= 5 and any(
+        q.startswith(lead) for lead in _CONTINUATION_LEADS)
+
+
 def _fuse(question: str, routing: dict):
     """Fuse LLM confidence with the embedding-similarity signal.
 
@@ -354,8 +378,39 @@ def _fuse(question: str, routing: dict):
     return fused, raw, note
 
 
-def answer(question: str) -> dict:
-    """Route a question through the band policy, on fused confidence."""
+def answer(question: str, context: dict = None) -> dict:
+    """Route a question through the band policy, on fused confidence.
+
+    `context` (optional) carries {last_specialist, last_ayebot_session_id}
+    from the caller's previous turn. A short continuation ("yes", "tell me
+    more") WITH such context goes straight back to that specialist — for
+    faculty, reusing Ayebot's own session so it resolves the reference.
+    Without context, behavior is exactly the stateless path.
+    """
+    context = context or {}
+    last_key = context.get("last_specialist")
+    last_domain = get_domain(last_key) if last_key else None
+    if last_domain and _is_followup(question):
+        kwargs = {}
+        if last_key == "faculty" and context.get("last_ayebot_session_id"):
+            kwargs["session_id"] = context["last_ayebot_session_id"]
+        result = last_domain["answer_fn"](question, **kwargs)
+        return {
+            "answer": result["answer"],
+            "specialist": last_domain["display_name"],
+            "confidence": FOLLOWUP_CONFIDENCE,
+            "sources": result.get("sources", []),
+            "route_reason": f"follow-up -> {last_key}",
+            "candidates": [],
+            "multi_domains": [],
+            "llm_confidence": None,
+            "top_sim": None,
+            "faculty_card": result.get("faculty_card"),
+            "faculty_matches": result.get("faculty_matches", []),
+            "last_specialist": last_key,
+            "ayebot_session_id": result.get("ayebot_session_id"),
+        }
+
     routing = classify(question)
     domain = get_domain(routing["domain"])
     llm_conf = routing["confidence"]
@@ -373,7 +428,7 @@ def answer(question: str) -> dict:
     # contract complexity). Calls run sequentially, then one grounded merge.
     if len(multi) >= 2 and conf >= ROUTE_THRESHOLD:
         parts, sources = [], []
-        faculty_card, faculty_matches = None, []
+        faculty_card, faculty_matches, fan_session = None, [], None
         for key in multi:
             d = get_domain(key)
             result = d["answer_fn"](question)
@@ -383,6 +438,7 @@ def answer(question: str) -> dict:
             faculty_card = faculty_card or result.get("faculty_card")
             faculty_matches = faculty_matches or result.get(
                 "faculty_matches", [])
+            fan_session = fan_session or result.get("ayebot_session_id")
         names = [get_domain(k)["display_name"] for k in multi]
         return {
             "answer": _merge_answers(question, parts),
@@ -396,6 +452,8 @@ def answer(question: str) -> dict:
             "top_sim": top_sim,
             "faculty_card": faculty_card,
             "faculty_matches": faculty_matches,
+            "last_specialist": None,   # merged answer: no single referent
+            "ayebot_session_id": fan_session,
         }
 
     if domain and conf >= ROUTE_THRESHOLD:
@@ -414,6 +472,8 @@ def answer(question: str) -> dict:
             # for the three RAG specialists.
             "faculty_card": result.get("faculty_card"),
             "faculty_matches": result.get("faculty_matches", []),
+            "last_specialist": routing["domain"],
+            "ayebot_session_id": result.get("ayebot_session_id"),
         }
 
     if domain and conf >= CLARIFY_THRESHOLD:
@@ -438,6 +498,8 @@ def answer(question: str) -> dict:
             "top_sim": top_sim,
             "faculty_card": None,
             "faculty_matches": [],
+            "last_specialist": None,
+            "ayebot_session_id": None,
         }
 
     return {
@@ -457,6 +519,8 @@ def answer(question: str) -> dict:
         "top_sim": top_sim,
         "faculty_card": None,
         "faculty_matches": [],
+        "last_specialist": None,
+        "ayebot_session_id": None,
     }
 
 

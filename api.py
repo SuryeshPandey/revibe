@@ -36,8 +36,14 @@ app.add_middleware(
 )
 
 
+from typing import Optional
+
+
 class AskRequest(BaseModel):
     question: str
+    # Per-conversation context echoed back by the frontend:
+    # {"last_specialist": "<domain key>", "last_ayebot_session_id": "..."}
+    context: Optional[dict] = None
 
 
 @app.get("/health")
@@ -51,7 +57,7 @@ def ask(req: AskRequest):
     if not question:
         raise HTTPException(status_code=422, detail="question is empty")
     try:
-        result = orchestrator.answer(question)
+        result = orchestrator.answer(question, context=req.context)
     except Exception as exc:
         # Log server-side; never leak internals or secrets to the client.
         print(f"[/ask error] {type(exc).__name__}: {exc}", flush=True)
@@ -69,4 +75,10 @@ def ask(req: AskRequest):
         # Faculty extras (Ayebot specialist); None/[] for other domains.
         "faculty_card": result.get("faculty_card"),
         "faculty_matches": result.get("faculty_matches", []),
+        # Echo-back context: the frontend stores this per conversation and
+        # resends it verbatim as `context` on the next turn.
+        "context": {
+            "last_specialist": result.get("last_specialist"),
+            "last_ayebot_session_id": result.get("ayebot_session_id"),
+        },
     }

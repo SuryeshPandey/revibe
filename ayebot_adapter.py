@@ -45,27 +45,38 @@ _DECLINE = {
     "sources": [],
     "faculty_card": None,
     "faculty_matches": [],
+    "ayebot_session_id": None,
 }
 
 
-def answer_question(question: str, url: str = AYEBOT_URL) -> dict:
-    """Stream one Ayebot chat turn; never raises."""
+def answer_question(question: str, session_id: str = None,
+                    url: str = AYEBOT_URL) -> dict:
+    """Stream one Ayebot chat turn; never raises.
+
+    Pass the session_id returned by a previous turn to keep Ayebot's own
+    conversation thread (so "yes" resolves against the last professor).
+    """
     answer_parts: list = []
     card = None
     matches: list = []
     sources: list = []
     got_done = False
+    used_session = session_id or str(uuid.uuid4())
 
     try:
         payload = {
             "message": question,
             "stream": True,
-            "session_id": str(uuid.uuid4()),
+            "session_id": used_session,
         }
         started = time.time()
         with requests.post(url, json=payload, stream=True,
                            timeout=(CONNECT_TIMEOUT, READ_TIMEOUT)) as resp:
             resp.raise_for_status()
+            # Prefer the session id the SERVER reports (header or event).
+            header_session = resp.headers.get("X-Session-ID")
+            if header_session:
+                used_session = header_session
             for raw in resp.iter_lines(decode_unicode=True):
                 if time.time() - started > READ_TIMEOUT:
                     print("[ayebot] wall-clock read cap hit; using partial "
@@ -78,7 +89,10 @@ def answer_question(question: str, url: str = AYEBOT_URL) -> dict:
                 except (json.JSONDecodeError, ValueError):
                     continue  # malformed/partial line — skip
                 etype = event.get("type")
-                if etype == "token":
+                if etype == "session":
+                    used_session = (event.get("session_id")
+                                    or event.get("id") or used_session)
+                elif etype == "token":
                     answer_parts.append(event.get("content") or "")
                 elif etype == "professor_result":
                     card = event.get("card") or None
@@ -108,6 +122,7 @@ def answer_question(question: str, url: str = AYEBOT_URL) -> dict:
         "sources": sources,
         "faculty_card": card,
         "faculty_matches": matches,
+        "ayebot_session_id": used_session,
     }
 
 
