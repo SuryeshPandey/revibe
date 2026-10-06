@@ -520,8 +520,11 @@ def _clarify_choice(message: str, candidates):
 def _fuse(question: str, routing: dict):
     """Fuse LLM confidence with the embedding-similarity signal.
 
-    Returns (fused_confidence, top_sim_raw, note). On an embedding API
-    error, falls back to the raw LLM confidence (note says so).
+    Returns (fused_confidence, top_sim_raw, note, sim_ranked) where
+    sim_ranked is the embedding's [(domain, sim), ...] sorted descending
+    (None when the signal is unavailable) — the CLARIFY band uses it to
+    offer the embedding's dissenting domain as a second chip. On an
+    embedding API error, falls back to the raw LLM confidence.
     """
     from openai import OpenAIError
     from routing_confidence import domain_similarities
@@ -529,7 +532,7 @@ def _fuse(question: str, routing: dict):
     llm_conf = routing["confidence"]
     chosen = routing["domain"]
     if not get_domain(chosen):
-        return llm_conf, None, ""  # "none"/invalid: nothing to fuse against
+        return llm_conf, None, "", None  # "none"/invalid: nothing to fuse
 
     try:
         sims = domain_similarities(
@@ -537,7 +540,8 @@ def _fuse(question: str, routing: dict):
     except OpenAIError as exc:
         print(f"[openai error during similarity: {type(exc).__name__}]",
               file=sys.stderr)
-        return llm_conf, None, "sim signal unavailable; using LLM conf only"
+        return (llm_conf, None,
+                "sim signal unavailable; using LLM conf only", None)
 
     sim_top = max(sims, key=sims.get)
     raw = sims[chosen]
@@ -556,7 +560,36 @@ def _fuse(question: str, routing: dict):
         if floored > fused:
             fused = floored
             note += " — agreement floor applied (low-sim proper-noun query)"
-    return fused, raw, note
+    return fused, raw, note, sorted(sims.items(), key=lambda kv: -kv[1])
+
+
+# A clarify-band question is "genuinely cross-domain" when the embedding
+# ranks a DIFFERENT domain first than the router chose, or ranks its own
+# top two within this margin of each other. Tight (0.015) on purpose:
+# at 0.05 the near-tie rule surfaced weak pairs like hostels -> careers
+# (gap 0.020); real cross-domain pairs come from LLM-vs-embedding
+# disagreement, which this margin does not gate.
+SIM_CLOSE_MARGIN = 0.015
+
+
+def _enrich_clarify_candidates(routing, candidates, sim_ranked):
+    """CLARIFY band only: add the embedding's dissenting/tied domain so
+    the chips cover both plausible readings ("refund policy" -> admission
+    AND academics). Single-candidate clarifies stay single when only one
+    domain is plausible. Never touches ROUTE behavior."""
+    base = list(dict.fromkeys(candidates or [routing["domain"]]))
+    if not sim_ranked:
+        return base
+    top_key, top_sim = sim_ranked[0]
+    extra = None
+    if top_key != routing["domain"]:
+        extra = top_key
+    elif (len(sim_ranked) > 1
+          and top_sim - sim_ranked[1][1] <= SIM_CLOSE_MARGIN):
+        extra = sim_ranked[1][0]
+    if extra and extra not in base and get_domain(extra):
+        base.append(extra)
+    return base
 
 
 def answer(question: str, context: dict = None) -> dict:
@@ -668,10 +701,11 @@ def answer(question: str, context: dict = None) -> dict:
                        "(faculty) or a placed student (careers)"),
         }
         llm_conf, conf, top_sim = None, BARE_NAME_CLARIFY_CONF, None
+        sim_ranked = None   # deterministic clarify: candidates are fixed
     else:
         routing = classify(question)
         llm_conf = routing["confidence"]
-        conf, top_sim, fuse_note = _fuse(question, routing)
+        conf, top_sim, fuse_note, sim_ranked = _fuse(question, routing)
         if fuse_note:
             routing["reason"] += f" [{fuse_note}]"
     domain = get_domain(routing["domain"])
@@ -737,6 +771,10 @@ def answer(question: str, context: dict = None) -> dict:
         }
 
     if domain and conf >= CLARIFY_THRESHOLD:
+        # Cross-domain enrichment: offer the embedding's dissenting or
+        # tied domain as a second chip (clarify band only).
+        candidates = _enrich_clarify_candidates(routing, candidates,
+                                                sim_ranked)
         cand_domains = [get_domain(c) for c in candidates] or [domain]
         names = [d["display_name"] for d in cand_domains if d]
         if len(names) > 1:
