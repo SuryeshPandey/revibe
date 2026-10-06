@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
+import citations
 import orchestrator
 
 # --------------------------------------------------------------------------- #
@@ -72,7 +73,11 @@ def ask(req: AskRequest):
         "answer": result["answer"],
         "specialist": result["specialist"],
         "confidence": result["confidence"],
-        "sources": result["sources"],
+        # Structured, NUMBERED source map aligned to the answer's inline
+        # [n] markers: [{"n": 1, "title": ..., "url": ...}, ...]. This
+        # REPLACES the old flat URL list; normalize() also wraps any
+        # legacy flat list (e.g. the faculty adapter) into the same shape.
+        "sources": citations.normalize(result["sources"]),
         "candidates": result.get("candidates", []),
         "multi_domains": result.get("multi_domains", []),
         "route_reason": result.get("route_reason", ""),
