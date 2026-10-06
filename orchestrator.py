@@ -485,18 +485,11 @@ _SELECTION_REPLY_RE = re.compile(
     r"(?:\d{1,2}|first|second|third|fourth|fifth|"
     r"1st|2nd|3rd|4th|5th|last)"
     r"(?:\s+(?:one|option|choice))?\s*[.!]?\s*$")
-# Ayebot parses ordinal phrases ("the first one") reliably but shrugs at
-# bare digits ("2" -> "I didn't quite catch that"), so digit selections
-# are rephrased before being passed through to the session.
-_ORDINAL_WORDS = {1: "first", 2: "second", 3: "third", 4: "fourth",
-                  5: "fifth"}
-
-
-def _selection_phrase(reply: str) -> str:
-    m = re.search(r"\d{1,2}", reply)
-    if m and int(m.group()) in _ORDINAL_WORDS:
-        return f"the {_ORDINAL_WORDS[int(m.group())]} one"
-    return reply
+# The reply is forwarded to Ayebot VERBATIM. Ayebot has two mutually
+# incompatible selection parsers (conversational mode wants ordinal
+# words, strict list mode wants bare digits), so any rewrite that helps
+# one mode sabotages the other; on a format mismatch Ayebot re-prompts
+# gracefully by itself.
 
 
 def _clarify_choice(message: str, candidates):
@@ -630,8 +623,7 @@ def answer(question: str, context: dict = None) -> dict:
         kwargs = {}
         if last_key == "faculty" and context.get("last_ayebot_session_id"):
             kwargs["session_id"] = context["last_ayebot_session_id"]
-        reply = (_selection_phrase(question) if followup_kind == "selection"
-                 else question)
+        reply = question
         reason = (f"follow-up({followup_kind}) -> {last_key}"
                   if followup_kind in ("pronoun", "selection", "fragment")
                   else f"follow-up -> {last_key}")
