@@ -66,4 +66,7 @@ def ask(req: AskRequest):
         "candidates": result.get("candidates", []),
         "multi_domains": result.get("multi_domains", []),
         "route_reason": result.get("route_reason", ""),
+        # Faculty extras (Ayebot specialist); None/[] for other domains.
+        "faculty_card": result.get("faculty_card"),
+        "faculty_matches": result.get("faculty_matches", []),
     }

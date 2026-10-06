@@ -12,6 +12,7 @@ academics.
 
 import academics_agent
 import admission_agent
+import ayebot_adapter
 import careers_agent
 
 DOMAINS = [
@@ -75,6 +76,28 @@ DOMAINS = [
             "What happens if I'm caught using unfair means?",
         ],
         "answer_fn": academics_agent.answer_question,
+    },
+    {
+        "key": "faculty",
+        "display_name": "Faculty Lookup",
+        "description": (
+            "PROFESSORS and faculty members: who teaches a course, a "
+            "professor's research areas / papers / expertise, a professor's "
+            "cabin or office location, which department/school a faculty "
+            "member belongs to, 'who is Dr. <name>' or 'who is Prof. "
+            "<name>' (a name WITH an academic title is faculty), 'which "
+            "professors work on <topic>', and how to contact or find a "
+            "professor. NOT admissions, NOT placements (a bare student "
+            "name asked about a placement/package is careers, not "
+            "faculty), NOT academic policies."
+        ),
+        "examples": [
+            "Where does Dr. Mandeep Mittal sit?",
+            "Which professors research machine learning?",
+            "Who teaches data structures?",
+            "What is Dr. Prashant Gupta's research area?",
+        ],
+        "answer_fn": ayebot_adapter.answer_question,
     },
 ]
 

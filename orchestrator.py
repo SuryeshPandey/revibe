@@ -373,11 +373,16 @@ def answer(question: str) -> dict:
     # contract complexity). Calls run sequentially, then one grounded merge.
     if len(multi) >= 2 and conf >= ROUTE_THRESHOLD:
         parts, sources = [], []
+        faculty_card, faculty_matches = None, []
         for key in multi:
             d = get_domain(key)
             result = d["answer_fn"](question)
             parts.append((d["display_name"], result["answer"]))
             sources.extend(result.get("sources", []))
+            # A faculty branch carries its card/matches through the merge.
+            faculty_card = faculty_card or result.get("faculty_card")
+            faculty_matches = faculty_matches or result.get(
+                "faculty_matches", [])
         names = [get_domain(k)["display_name"] for k in multi]
         return {
             "answer": _merge_answers(question, parts),
@@ -389,6 +394,8 @@ def answer(question: str) -> dict:
             "multi_domains": multi,
             "llm_confidence": llm_conf,
             "top_sim": top_sim,
+            "faculty_card": faculty_card,
+            "faculty_matches": faculty_matches,
         }
 
     if domain and conf >= ROUTE_THRESHOLD:
@@ -403,6 +410,10 @@ def answer(question: str) -> dict:
             "multi_domains": multi,
             "llm_confidence": llm_conf,
             "top_sim": top_sim,
+            # Faculty extras: present for the Ayebot specialist, None/[]
+            # for the three RAG specialists.
+            "faculty_card": result.get("faculty_card"),
+            "faculty_matches": result.get("faculty_matches", []),
         }
 
     if domain and conf >= CLARIFY_THRESHOLD:
@@ -425,6 +436,8 @@ def answer(question: str) -> dict:
             "multi_domains": multi,
             "llm_confidence": llm_conf,
             "top_sim": top_sim,
+            "faculty_card": None,
+            "faculty_matches": [],
         }
 
     return {
@@ -442,6 +455,8 @@ def answer(question: str) -> dict:
         "multi_domains": multi,
         "llm_confidence": llm_conf,
         "top_sim": top_sim,
+        "faculty_card": None,
+        "faculty_matches": [],
     }
 
 

@@ -61,6 +61,12 @@ CASES = [
          domain="academics"),
     dict(q="When are the end semester exams?", band="ROUTE",
          domain="academics"),
+    # --- ROUTE: faculty (Ayebot) ----------------------------------------------
+    dict(q="Where does Dr. Mandeep Mittal sit?", band="ROUTE",
+         domain="faculty"),
+    dict(q="Which professors research machine learning?", band="ROUTE",
+         domain="faculty"),
+    dict(q="Who teaches data structures?", band="ROUTE", domain="faculty"),
     # --- CLARIFY: domain-ambiguous ---------------------------------------------
     dict(q="What are the requirements?", band="CLARIFY"),
     # Intentionally-ambiguous case with TWO correct outcomes: "deadlines"

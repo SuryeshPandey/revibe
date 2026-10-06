@@ -17,6 +17,9 @@ pypdf>=4.0
 #   pip install azure-ai-documentintelligence
 azure-ai-documentintelligence>=1.0
 
+# Ayebot faculty adapter (ayebot_adapter.py) — SSE streaming client
+requests>=2.31
+
 # HTTP API for the frontend (api.py)
 #   pip install fastapi uvicorn
 #   run: uvicorn api:app --reload --port 8000
