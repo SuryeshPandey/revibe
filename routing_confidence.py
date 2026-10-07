@@ -43,7 +43,11 @@ def domain_similarities(question: str, client, deployment: str,
     global _domain_embeddings
     if _domain_embeddings is None:
         _domain_embeddings = {}
-        for d in DOMAINS:
+    # Lazy PER-KEY: any registry domain missing from the cache (e.g. one
+    # added at runtime after the first query) is embedded on demand, so a
+    # late-added domain can never KeyError the fusion path.
+    for d in DOMAINS:
+        if d["key"] not in _domain_embeddings:
             profile = (f"{d['display_name']}. {d['description']} "
                        "Example questions: " + " | ".join(d["examples"]))
             _domain_embeddings[d["key"]] = _embed(client, deployment, profile)

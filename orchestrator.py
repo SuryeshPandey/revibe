@@ -939,6 +939,8 @@ def _trace_step(step: str, detail: str, data: dict = None) -> dict:
 def _index_name(key: str):
     """The Azure Search index a RAG specialist queries (None for faculty)."""
     d = get_domain(key)
+    if d and d.get("index_name"):  # custom (factory-built) domains carry it
+        return d["index_name"]
     mod = sys.modules.get(d["answer_fn"].__module__) if d else None
     return getattr(mod, "INDEX_NAME", None)
 

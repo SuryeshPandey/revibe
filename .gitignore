@@ -21,3 +21,6 @@ data/escalations/
 
 # Runtime domain enabled/disabled state (local-dev fallback)
 data/domain_state/
+
+# Runtime admin-added custom domains (local-dev fallback)
+data/custom_domains/

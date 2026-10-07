@@ -410,7 +410,10 @@ import sys as _sys
 
 def _domain_kind(d: dict) -> str:
     """'internal' for RAG specialists (their module has an Azure Search
-    INDEX_NAME), 'external' for adapter-backed domains (e.g. Ayebot)."""
+    INDEX_NAME), 'external' for adapter-backed domains (e.g. Ayebot).
+    Custom (factory-built) domains carry their kind on the descriptor."""
+    if d.get("kind"):
+        return d["kind"]
     mod = _sys.modules.get(d["answer_fn"].__module__)
     return "internal" if getattr(mod, "INDEX_NAME", None) else "external"
 
@@ -424,9 +427,89 @@ def admin_domains(admin: dict = Depends(require_admin)):
             "display_name": d["display_name"],
             "enabled": domain_state.is_enabled(d["key"]),
             "kind": _domain_kind(d),
+            # Custom domains can be removed; built-ins only disconnected.
+            "custom": bool(d.get("custom")),
         }
         for d in DOMAINS
     ]}
+
+
+# Custom domains (admin-added, connect-by-config): hydrate persisted
+# entries into the live registry at import so routing sees them from the
+# first query after a restart. NO secrets live in this store — RAG domains
+# reuse the shared AZURE_SEARCH_* env, external ones hold only a URL.
+import custom_domains
+
+custom_domains.load_into_registry()
+
+
+class AddDomainRequest(BaseModel):
+    kind: str                      # "rag" | "external"
+    key: str
+    display_name: str
+    description: str
+    examples: Optional[list] = None
+    rag: Optional[dict] = None      # {index_name, top_k?, system_prompt?}
+    external: Optional[dict] = None  # {url, protocol: "ayebot-sse"|"json"}
+
+
+@app.post("/admin/domains/add", status_code=201)
+def admin_add_domain(req: AddDomainRequest,
+                     admin: dict = Depends(require_admin)):
+    """Register an already-built index / external endpoint as a domain.
+
+    Connect-by-config only: the request carries NO credentials, and none
+    are persisted. The new domain is live for routing immediately and
+    toggles exactly like the built-in four.
+    """
+    try:
+        stored = custom_domains.add_domain(
+            {
+                "kind": req.kind,
+                "key": (req.key or "").strip().lower(),
+                "display_name": req.display_name,
+                "description": req.description,
+                "examples": req.examples or [],
+                "rag": req.rag,
+                "external": req.external,
+            },
+            added_by=admin["username"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        print(f"[/admin/domains/add error] {type(exc).__name__}: {exc}",
+              flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "could not add the domain"})
+    print(f"[domain add] {stored['key']} ({stored['kind']}) "
+          f"by {admin['username']}", flush=True)
+    d = get_domain(stored["key"])
+    return {"domain": {
+        "key": d["key"],
+        "display_name": d["display_name"],
+        "enabled": domain_state.is_enabled(d["key"]),
+        "kind": _domain_kind(d),
+        "custom": True,
+    }}
+
+
+@app.delete("/admin/domains/{key}")
+def admin_remove_domain(key: str, admin: dict = Depends(require_admin)):
+    """Remove a CUSTOM domain entirely. Built-in domains are refused —
+    they can only be disconnected (toggle)."""
+    key = (key or "").strip().lower()
+    try:
+        custom_domains.remove_domain(key)
+    except ValueError as exc:   # built-in
+        raise HTTPException(status_code=409, detail=str(exc))
+    except KeyError:
+        raise HTTPException(status_code=404, detail="unknown custom domain")
+    # Drop its cached profile embedding so the similarity signal can't
+    # keep scoring a domain that no longer exists.
+    if routing_confidence._domain_embeddings:
+        routing_confidence._domain_embeddings.pop(key, None)
+    print(f"[domain remove] {key} by {admin['username']}", flush=True)
+    return {"removed": key}
 
 
 class DomainToggleRequest(BaseModel):
