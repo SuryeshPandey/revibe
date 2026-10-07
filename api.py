@@ -459,8 +459,10 @@ def admin_add_domain(req: AddDomainRequest,
     """Register an already-built index / external endpoint as a domain.
 
     Connect-by-config only: the request carries NO credentials, and none
-    are persisted. The new domain is live for routing immediately and
-    toggles exactly like the built-in four.
+    are persisted. A built-in key (previously removed) is RESTORED from
+    its original configuration — same index, prompt and top_k, identical
+    behavior; the supplied connection details must match the originals.
+    The domain is live for routing immediately and starts connected.
     """
     try:
         stored = custom_domains.add_domain(
@@ -481,35 +483,47 @@ def admin_add_domain(req: AddDomainRequest,
               flush=True)
         raise HTTPException(status_code=500,
                             detail={"error": "could not add the domain"})
-    print(f"[domain add] {stored['key']} ({stored['kind']}) "
-          f"by {admin['username']}", flush=True)
     d = get_domain(stored["key"])
+    # A just-added or just-restored domain starts CONNECTED regardless of
+    # any stale toggle state left from before its removal.
+    domain_state.set_enabled(d["key"], True)
+    print(f"[domain add] {d['key']} "
+          f"({'restored built-in' if stored.get('restored_builtin') else 'custom'}) "
+          f"by {admin['username']}", flush=True)
     return {"domain": {
         "key": d["key"],
         "display_name": d["display_name"],
         "enabled": domain_state.is_enabled(d["key"]),
         "kind": _domain_kind(d),
-        "custom": True,
+        "custom": bool(d.get("custom")),
     }}
+
+
+@app.get("/admin/domains/catalog")
+def admin_domains_catalog(admin: dict = Depends(require_admin)):
+    """Removed built-ins with their canonical pre-fill details, so the
+    Add form can restore one without the admin retyping anything. The
+    connection details are derived from the agent code — never secrets."""
+    return {"removed_builtins": custom_domains.removed_builtin_catalog()}
 
 
 @app.delete("/admin/domains/{key}")
 def admin_remove_domain(key: str, admin: dict = Depends(require_admin)):
-    """Remove a CUSTOM domain entirely. Built-in domains are refused —
-    they can only be disconnected (toggle)."""
+    """Remove ANY domain entirely (effective on the next query, no
+    restart). A built-in's original configuration is retained server-side
+    so it can be re-added exactly as it was."""
     key = (key or "").strip().lower()
     try:
         custom_domains.remove_domain(key)
-    except ValueError as exc:   # built-in
-        raise HTTPException(status_code=409, detail=str(exc))
     except KeyError:
-        raise HTTPException(status_code=404, detail="unknown custom domain")
+        raise HTTPException(status_code=404, detail="unknown domain")
     # Drop its cached profile embedding so the similarity signal can't
     # keep scoring a domain that no longer exists.
     if routing_confidence._domain_embeddings:
         routing_confidence._domain_embeddings.pop(key, None)
     print(f"[domain remove] {key} by {admin['username']}", flush=True)
-    return {"removed": key}
+    return {"removed": key,
+            "builtin": key in custom_domains.BUILTIN_KEYS}
 
 
 class DomainToggleRequest(BaseModel):

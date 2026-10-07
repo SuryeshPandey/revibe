@@ -44,9 +44,18 @@ STORE_PATH = os.environ.get(
     else os.path.join(os.path.dirname(os.path.abspath(__file__)),
                       "data", "custom_domains", "custom_domains.json"))
 
-# Captured BEFORE any custom entry is appended: these keys can never be
-# shadowed or removed.
+# Built-ins removed by an admin persist here (just the keys) so a restart
+# doesn't resurrect them. Re-adding restores the ORIGINAL descriptor from
+# BUILTIN_CATALOG below — never a factory approximation.
+REMOVED_BUILTINS_STORE = os.environ.get(
+    "REMOVED_BUILTINS_STORE",
+    os.path.join(os.path.dirname(STORE_PATH), "removed_builtins.json"))
+
+# Captured BEFORE any custom entry is appended or any removal happens:
+# these keys can never be shadowed by a custom add, and their ORIGINAL
+# descriptors (same answer_fn, prompt, top_k) are kept for exact restore.
 BUILTIN_KEYS = frozenset(d["key"] for d in domains.DOMAINS)
+BUILTIN_CATALOG = {d["key"]: d for d in domains.DOMAINS}
 
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _INDEX_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,127}$")
@@ -80,18 +89,77 @@ def _write_entries(entries: list):
         raise
 
 
+def _read_removed() -> list:
+    try:
+        with open(REMOVED_BUILTINS_STORE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return [k for k in data if k in BUILTIN_KEYS] \
+            if isinstance(data, list) else []
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return []
+
+
+def _write_removed(keys: list):
+    os.makedirs(os.path.dirname(REMOVED_BUILTINS_STORE), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(REMOVED_BUILTINS_STORE),
+                               prefix=".removed-builtins-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(keys, fh, indent=2)
+        os.replace(tmp, REMOVED_BUILTINS_STORE)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def builtin_connection(key: str) -> dict:
+    """The canonical connection details of a built-in (derived from its
+    agent module — never typed, never stored): what a re-add must match
+    and what the Add form pre-fills."""
+    import sys as _sys
+    d = BUILTIN_CATALOG[key]
+    mod = _sys.modules.get(d["answer_fn"].__module__)
+    index = getattr(mod, "INDEX_NAME", None)
+    if index:
+        return {"kind": "rag", "index_name": index,
+                "top_k": getattr(mod, "TOP_K", None)}
+    import ayebot_adapter
+    return {"kind": "external", "url": ayebot_adapter.AYEBOT_URL,
+            "protocol": "ayebot-sse"}
+
+
+def removed_builtin_catalog() -> list:
+    """Pre-fill info for every currently-removed built-in, so the admin
+    can restore one without retyping anything."""
+    out = []
+    with _lock:
+        removed = _read_removed()
+    for key in removed:
+        d = BUILTIN_CATALOG.get(key)
+        if not d:
+            continue
+        out.append({"key": key, "display_name": d["display_name"],
+                    "description": d["description"],
+                    "examples": list(d["examples"]),
+                    **builtin_connection(key)})
+    return out
+
+
 def validate_entry(entry: dict):
     """Return an error string for a bad entry, or None if acceptable.
 
     Also the security gate: only config/descriptive fields are accepted —
     there is no field a key or secret could legally travel in.
+    (Built-in keys never reach here: add_domain routes them to the
+    exact-restore path first.)
     """
     key = (entry.get("key") or "").strip().lower()
     if not _KEY_RE.match(key):
         return ("key must be 2-32 chars: lowercase letter first, then "
                 "lowercase letters, digits, '-' or '_'")
-    if key in BUILTIN_KEYS:
-        return f"key '{key}' is a built-in domain"
     if domains.get_domain(key):
         return f"a domain with key '{key}' already exists"
     if not (entry.get("display_name") or "").strip():
@@ -176,11 +244,56 @@ def load_into_registry():
     if loaded:
         print(f"[custom_domains] loaded {loaded} custom domain(s) "
               f"from {STORE_PATH}", flush=True)
+    # Apply persisted built-in removals so a restart doesn't resurrect a
+    # domain the admin removed.
+    with _lock:
+        removed = set(_read_removed())
+    if removed:
+        domains.DOMAINS[:] = [d for d in domains.DOMAINS
+                              if d["key"] not in removed]
+        print(f"[custom_domains] built-in(s) removed by admin, kept out "
+              f"of the registry: {sorted(removed)}", flush=True)
+
+
+def _restore_builtin(key: str, entry: dict) -> dict:
+    """Re-add a removed built-in: the supplied connection details must
+    match the canonical ones, and the ORIGINAL descriptor is restored —
+    same answer_fn, same prompt, same top_k, byte-identical behavior."""
+    if domains.get_domain(key):
+        raise ValueError(f"a domain with key '{key}' already exists")
+    conn = builtin_connection(key)
+    if (entry.get("kind") or "") != conn["kind"]:
+        raise ValueError(f"'{key}' is a built-in {conn['kind']} domain — "
+                         f"re-adding it restores its original configuration")
+    if conn["kind"] == "rag":
+        supplied = ((entry.get("rag") or {}).get("index_name") or "") \
+            .strip().lower()
+        if supplied != conn["index_name"]:
+            raise ValueError(
+                f"'{key}' is a built-in restored from its original "
+                f"configuration — index must be '{conn['index_name']}' "
+                f"(use a different key to connect a new index)")
+    else:
+        supplied = ((entry.get("external") or {}).get("url") or "").strip()
+        if supplied != conn["url"]:
+            raise ValueError(
+                f"'{key}' is a built-in restored from its original "
+                f"configuration — endpoint must be '{conn['url']}' "
+                f"(use a different key to connect a new endpoint)")
+    with _lock:
+        _write_removed([k for k in _read_removed() if k != key])
+        if not domains.get_domain(key):
+            domains.DOMAINS.append(BUILTIN_CATALOG[key])
+    return {"key": key, "restored_builtin": True}
 
 
 def add_domain(entry: dict, added_by: str = None) -> dict:
-    """Validate, persist and register one custom domain. Raises ValueError
-    with a human-readable message on bad input."""
+    """Validate, persist and register one domain. A built-in key restores
+    the original built-in exactly (connection details must match); any
+    other key creates a custom domain. Raises ValueError on bad input."""
+    key = (entry.get("key") or "").strip().lower()
+    if key in BUILTIN_KEYS:
+        return _restore_builtin(key, entry)
     error = validate_entry(entry)
     if error:
         raise ValueError(error)
@@ -216,12 +329,23 @@ def add_domain(entry: dict, added_by: str = None) -> dict:
 
 
 def remove_domain(key: str):
-    """Remove a CUSTOM domain from the JSON and the live registry.
-    Raises KeyError for an unknown custom key, ValueError for a built-in."""
+    """Remove a domain from the live registry (takes effect per-query).
+
+    Custom: deleted from the JSON store. Built-in: its key is persisted
+    in the removed list while its ORIGINAL descriptor stays in
+    BUILTIN_CATALOG, so re-adding restores it exactly.
+    Raises KeyError for an unknown key."""
     key = (key or "").strip().lower()
     if key in BUILTIN_KEYS:
-        raise ValueError(f"'{key}' is a built-in domain — it can be "
-                         "disconnected but not removed")
+        with _lock:
+            if not domains.get_domain(key):
+                raise KeyError(f"built-in '{key}' is already removed")
+            removed = _read_removed()
+            if key not in removed:
+                _write_removed(removed + [key])
+            domains.DOMAINS[:] = [d for d in domains.DOMAINS
+                                  if d["key"] != key]
+        return
     with _lock:
         entries = _read_entries()
         remaining = [e for e in entries if e.get("key") != key]
