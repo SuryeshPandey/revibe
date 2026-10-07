@@ -751,6 +751,64 @@ def _fused_note(agreement, band: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Reasoning trace — the REAL pipeline steps behind each answer                 #
+# --------------------------------------------------------------------------- #
+# answer() appends a step every time the pipeline actually does something,
+# so the /ask `reasoning_trace` is a faithful record, never a script: paths
+# that skip classification (greetings, follow-ups, deterministic rules)
+# produce traces without a classify step. Each step pairs a short human
+# `detail` with a `data` object carrying the raw values.
+
+def _trace_step(step: str, detail: str, data: dict = None) -> dict:
+    entry = {"step": step, "detail": detail}
+    if data is not None:
+        entry["data"] = data
+    return entry
+
+
+def _index_name(key: str):
+    """The Azure Search index a RAG specialist queries (None for faculty)."""
+    d = get_domain(key)
+    mod = sys.modules.get(d["answer_fn"].__module__) if d else None
+    return getattr(mod, "INDEX_NAME", None)
+
+
+def _specialist_trace_steps(key: str, result: dict, query: str) -> list:
+    """Retrieve/answer steps for ONE specialist call, from its real result."""
+    d = get_domain(key)
+    name = d["display_name"] if d else key
+    if key == "faculty":
+        return [
+            _trace_step(
+                "Faculty lookup (external)",
+                "Called the external Ayebot faculty service",
+                {"service": "Ayebot", "specialist": name, "query": query,
+                 "session_id": result.get("ayebot_session_id"),
+                 "card_returned": bool(result.get("faculty_card")),
+                 "matches_returned": len(result.get("faculty_matches")
+                                         or [])}),
+            _trace_step(
+                "Answer",
+                "Answer composed by Ayebot from its faculty directory",
+                {"sources": len(result.get("sources") or [])}),
+        ]
+    index = _index_name(key)
+    return [
+        _trace_step(
+            "Retrieve",
+            f"Hybrid search (BM25 keyword + vector) on {index or key}",
+            {"specialist": name, "index": index, "query": query,
+             "chunks_retrieved": result.get("chunks_retrieved")}),
+        _trace_step(
+            "Answer",
+            "Grounded generation at temperature 0 — cites only the "
+            "retrieved chunks",
+            {"specialist": name,
+             "sources_cited": len(result.get("sources") or [])}),
+    ]
+
+
+# --------------------------------------------------------------------------- #
 # Greeting detection (pre-routing)                                             #
 # --------------------------------------------------------------------------- #
 # A message that is ONLY a greeting/thanks gets a warm hello instead of the
@@ -807,6 +865,13 @@ def answer(question: str, context: dict = None) -> dict:
     chosen domain instead of classifying the bare domain word.
     """
     context = context or {}
+    trace = [_trace_step(
+        "Understand", "Received the question and checked conversation "
+        "context",
+        {"query": question,
+         "has_context": bool(context.get("last_specialist")
+                             or context.get("last_question")
+                             or context.get("pending_clarify"))})]
 
     # Greetings/thanks short-circuit BEFORE routing: a pleasantry gets a
     # warm reply, not the GENERAL domain-list fallback. Conversation
@@ -814,7 +879,13 @@ def answer(question: str, context: dict = None) -> dict:
     # untouched so "thanks" mid-thread doesn't break follow-ups.
     greet = _greeting_kind(question)
     if greet:
+        trace.append(_trace_step(
+            "Greeting detected",
+            f"Message is only a pleasantry ({greet}) — replied directly, "
+            "no routing or retrieval ran",
+            {"kind": greet}))
         return {
+            "reasoning_trace": trace,
             "answer": THANKS_REPLY if greet == "thanks" else GREETING_REPLY,
             "specialist": "General",
             "confidence": 1.0,
@@ -845,8 +916,16 @@ def answer(question: str, context: dict = None) -> dict:
         kwargs = {}
         if choice == "faculty" and context.get("last_ayebot_session_id"):
             kwargs["session_id"] = context["last_ayebot_session_id"]
+        trace.append(_trace_step(
+            "Clarify answered",
+            f"User picked '{chosen['display_name']}' — re-ran the original "
+            "question against that domain (no re-classification)",
+            {"chosen_domain": choice, "original_question": original_q,
+             "confidence": CLARIFY_ANSWER_CONFIDENCE}))
         result = chosen["answer_fn"](original_q, **kwargs)
+        trace.extend(_specialist_trace_steps(choice, result, original_q))
         return {
+            "reasoning_trace": trace,
             "answer": result["answer"],
             "specialist": chosen["display_name"],
             "confidence": CLARIFY_ANSWER_CONFIDENCE,
@@ -898,8 +977,18 @@ def answer(question: str, context: dict = None) -> dict:
                      f"Follow-up question: '{question}'. "
                      f"Answer the follow-up using that context.")
             reason += " [stitched previous question]"
+        trace.append(_trace_step(
+            "Follow-up detected",
+            f"Continuation ({followup_kind}) of the previous turn — "
+            f"returned to {last_domain['display_name']} without "
+            "re-classifying",
+            {"kind": followup_kind, "previous_specialist": last_key,
+             "previous_question": last_q or None,
+             "stitched_query": reply if reply != question else None}))
         result = last_domain["answer_fn"](reply, **kwargs)
+        trace.extend(_specialist_trace_steps(last_key, result, reply))
         return {
+            "reasoning_trace": trace,
             "answer": result["answer"],
             "specialist": last_domain["display_name"],
             "confidence": FOLLOWUP_CONFIDENCE,
@@ -947,6 +1036,13 @@ def answer(question: str, context: dict = None) -> dict:
                 route_question = resolved["standalone_question"]
                 reason_suffix = (" [LLM follow-up resolver rewrote: "
                                  f"{route_question!r}]")
+    if route_question != question:
+        trace.append(_trace_step(
+            "Resolve follow-up",
+            "Carried the previous turn's referent into a standalone "
+            "question before routing",
+            {"original_message": question,
+             "routed_question": route_question}))
 
     if _leadership_query(route_question):
         # Deterministic route: leadership/office-bearer questions go to
@@ -964,9 +1060,23 @@ def answer(question: str, context: dict = None) -> dict:
         }
         llm_conf, conf, top_sim = None, LEADERSHIP_ROUTE_CONF, None
         sim_ranked, fuse_detail = None, None  # deterministic: no fusion
-    elif _bare_name_query(route_question):
+        trace.append(_trace_step(
+            "Deterministic rule: leadership",
+            "Question names a university leadership role — routed to "
+            "Academics & Policies (where the leadership bios live), "
+            "pre-empting the LLM classifier and the bare-name clarify",
+            {"matched_role":
+                 _LEADERSHIP_ROLE_RE.search(route_question).group(0),
+             "domain": "academics", "confidence": LEADERSHIP_ROUTE_CONF}))
+    elif _bare_name_query(question):
         # Deterministic clarify: a bare name could be a professor OR a
         # placed student; the clarify band offers both as chips.
+        # Checked against the ORIGINAL message, not the resolver rewrite:
+        # the rewrite re-shapes any follow-up into "tell me about X ..."
+        # with program names the registry vocabulary lacks, which made
+        # this rule misfire on e.g. "tell me about the refund policy"
+        # asked after a fee question. The leadership rule above stays on
+        # route_question because it keys on role WORDS, not shape.
         routing = {
             "domain": "faculty",      # placeholder so the clarify band fires
             "candidates": ["faculty", "careers"],
@@ -977,11 +1087,53 @@ def answer(question: str, context: dict = None) -> dict:
         }
         llm_conf, conf, top_sim = None, BARE_NAME_CLARIFY_CONF, None
         sim_ranked, fuse_detail = None, None  # deterministic: no fusion
+        trace.append(_trace_step(
+            "Deterministic rule: bare name",
+            "A bare person name with no professor or placement signal — "
+            "genuinely ambiguous, so forced into the clarify band",
+            {"candidates": ["faculty", "careers"],
+             "confidence": BARE_NAME_CLARIFY_CONF}))
     else:
         routing = classify(route_question)
         llm_conf = routing["confidence"]
+        trace.append(_trace_step(
+            "Classify domain (LLM)",
+            f"GPT-4.1-mini router → {routing['domain']} "
+            f"(confidence {llm_conf:.2f})",
+            {"domain": routing["domain"], "llm_confidence": llm_conf,
+             "candidates": routing["candidates"],
+             "multi_domains": routing["multi_domains"],
+             "router_reason": routing["reason"]}))
         conf, top_sim, fuse_note, sim_ranked, fuse_detail = _fuse(
             route_question, routing)
+        if sim_ranked:
+            trace.append(_trace_step(
+                "Meaning-match (embeddings)",
+                "Cosine similarity of the question against each domain's "
+                f"profile — top match: {sim_ranked[0][0]}",
+                {k: round(v, 3) for k, v in sim_ranked}))
+        elif get_domain(routing["domain"]):
+            trace.append(_trace_step(
+                "Meaning-match (embeddings)",
+                "Embedding signal unavailable — fell back to the LLM "
+                "confidence alone"))
+        if fuse_detail and get_domain(routing["domain"]):
+            trace.append(_trace_step(
+                "Fuse confidence",
+                f"{FUSE_LLM_WEIGHT:g}·LLM + {FUSE_SIM_WEIGHT:g}·"
+                f"meaning-match, then agreement check → "
+                f"{'signals agree' if fuse_detail['agreement'] == 'agree' else 'DISAGREEMENT penalty applied' if fuse_detail['agreement'] == 'disagree' else 'no fusion'}",
+                {"llm_confidence": fuse_detail["llm"],
+                 "embedding_similarity_normalized":
+                     (round(fuse_detail["sim_norm"], 3)
+                      if fuse_detail["sim_norm"] is not None else None),
+                 "weights": {"llm": FUSE_LLM_WEIGHT,
+                             "embedding": FUSE_SIM_WEIGHT},
+                 "agreement": fuse_detail["agreement"],
+                 "disagreement_penalty": (DISAGREEMENT_PENALTY
+                                          if fuse_detail["agreement"]
+                                          == "disagree" else None),
+                 "fused_confidence": round(conf, 3)}))
         if fuse_note:
             routing["reason"] += f" [{fuse_note}]"
         if reason_suffix:
@@ -996,11 +1148,21 @@ def answer(question: str, context: dict = None) -> dict:
     # their part; router-generated sub-questions were skipped as needless
     # contract complexity). Calls run sequentially, then one grounded merge.
     if len(multi) >= 2 and conf >= ROUTE_THRESHOLD:
+        trace.append(_trace_step(
+            "Decide band",
+            f"Question needs {len(multi)} domains and fused "
+            f"{conf:.2f} ≥ {ROUTE_THRESHOLD:.2f} → FAN-OUT to "
+            + " + ".join(get_domain(k)["display_name"] for k in multi),
+            {"band": "fanout", "domains": multi,
+             "fused_confidence": round(conf, 3),
+             "route_threshold": ROUTE_THRESHOLD}))
         parts, sources = [], []
         faculty_card, faculty_matches, fan_session = None, [], None
         for key in multi:
             d = get_domain(key)
             result = d["answer_fn"](route_question)
+            trace.extend(_specialist_trace_steps(key, result,
+                                                 route_question))
             # Each specialist numbers its own sources [1..k]; shift this
             # part's inline markers and source map past the sources already
             # accumulated so numbers stay unique across the merged answer.
@@ -1015,8 +1177,15 @@ def answer(question: str, context: dict = None) -> dict:
                 "faculty_matches", [])
             fan_session = fan_session or result.get("ayebot_session_id")
         names = [get_domain(k)["display_name"] for k in multi]
+        merged = _merge_answers(route_question, parts)
+        trace.append(_trace_step(
+            "Merge",
+            "Combined the specialist answers into one grounded response "
+            "(facts and citation numbers preserved)",
+            {"parts": names, "total_sources": len(sources)}))
         return {
-            "answer": _merge_answers(route_question, parts),
+            "reasoning_trace": trace,
+            "answer": merged,
             "specialist": "Multi: " + " + ".join(names),
             "confidence": conf,
             "confidence_detail": _confidence_detail(
@@ -1045,8 +1214,18 @@ def answer(question: str, context: dict = None) -> dict:
         }
 
     if domain and conf >= ROUTE_THRESHOLD:
+        trace.append(_trace_step(
+            "Decide band",
+            f"Fused {conf:.2f} ≥ {ROUTE_THRESHOLD:.2f} → ROUTE to "
+            f"{domain['display_name']}",
+            {"band": "route", "domain": routing["domain"],
+             "fused_confidence": round(conf, 3),
+             "route_threshold": ROUTE_THRESHOLD}))
         result = domain["answer_fn"](route_question)
+        trace.extend(_specialist_trace_steps(routing["domain"], result,
+                                             route_question))
         return {
+            "reasoning_trace": trace,
             "answer": result["answer"],
             "specialist": domain["display_name"],
             "confidence": conf,
@@ -1100,7 +1279,18 @@ def answer(question: str, context: dict = None) -> dict:
         else:
             prompt_line = (f"Do you mean {names[0]}, or something else? "
                            f"For example: \"{(cand_domains[0] or domain)['examples'][0]}\"")
+        trace.append(_trace_step(
+            "Decide band",
+            f"{CLARIFY_THRESHOLD:.2f} ≤ fused {conf:.2f} < "
+            f"{ROUTE_THRESHOLD:.2f} → CLARIFY instead of guessing — "
+            f"offered: {', '.join(names)}",
+            {"band": "clarify", "candidates": candidates,
+             "fused_confidence": round(conf, 3),
+             "clarify_threshold": CLARIFY_THRESHOLD,
+             "route_threshold": ROUTE_THRESHOLD,
+             "why": clarify_note}))
         return {
+            "reasoning_trace": trace,
             "answer": ("I want to make sure I point you to the right "
                        f"place. {prompt_line}"),
             "specialist": "Clarify",
@@ -1129,7 +1319,16 @@ def answer(question: str, context: dict = None) -> dict:
             },
         }
 
+    trace.append(_trace_step(
+        "Decide band",
+        (f"Fused {conf:.2f} < {CLARIFY_THRESHOLD:.2f}"
+         if domain else "No campus domain matched")
+        + " → GENERAL fallback (listed what Revibe covers)",
+        {"band": "general", "domain": routing["domain"] or None,
+         "fused_confidence": round(conf, 3),
+         "clarify_threshold": CLARIFY_THRESHOLD}))
     return {
+        "reasoning_trace": trace,
         "answer": (
             "I'm not sure that falls within what I can help with. Revibe "
             "covers these areas for Bennett University:\n"

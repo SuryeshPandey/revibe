@@ -88,6 +88,10 @@ def ask(req: AskRequest):
         "candidates": result.get("candidates", []),
         "multi_domains": result.get("multi_domains", []),
         "route_reason": result.get("route_reason", ""),
+        # Ordered record of what the pipeline ACTUALLY did for this query
+        # (classify / meaning-match / fuse / band / retrieve / answer ...):
+        # [{"step", "detail", "data"?}, ...]. Real values, never scripted.
+        "reasoning_trace": result.get("reasoning_trace") or [],
         # Faculty extras (Ayebot specialist); None/[] for other domains.
         "faculty_card": result.get("faculty_card"),
         "faculty_matches": result.get("faculty_matches", []),
