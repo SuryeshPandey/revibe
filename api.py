@@ -16,7 +16,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import citations
+import feedback_store
 import orchestrator
+import routing_confidence
+from domains import get_domain
 
 # --------------------------------------------------------------------------- #
 # CONFIG                                                                       #
@@ -54,6 +57,71 @@ class AskRequest(BaseModel):
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+class FeedbackRequest(BaseModel):
+    question: str
+    routed_domain: str
+    fused_confidence: Optional[float] = None
+    rating: str                       # "up" | "down"
+    corrected_domain: Optional[str] = None
+
+
+@app.post("/feedback")
+def feedback(req: FeedbackRequest):
+    """Record a thumbs rating; confirmed routes become few-shot examples.
+
+    A thumbs-up on a real domain (or a thumbs-down naming the corrected
+    domain) is stored WITH the question's embedding so the orchestrator can
+    match future similar questions against it. Every rating is appended to
+    the persistent JSONL either way — nothing is faked or dropped.
+    """
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="question is empty")
+    if req.rating not in ("up", "down"):
+        raise HTTPException(status_code=422, detail="rating must be up|down")
+    corrected = (req.corrected_domain or "").strip().lower() or None
+    if corrected and not get_domain(corrected):
+        raise HTTPException(status_code=422, detail="unknown corrected_domain")
+    routed = (req.routed_domain or "").strip().lower()
+
+    # Only a rating that CONFIRMS a real registry domain needs an embedding
+    # (that's what makes it a reusable few-shot example). The embedding is
+    # computed server-side; a transient embedding failure still records the
+    # rating, just without learnability.
+    confirms = corrected if req.rating == "down" else (
+        routed if get_domain(routed) else None)
+    embedding = None
+    if confirms:
+        try:
+            embedding = routing_confidence.question_embedding(
+                question, orchestrator._openai(),
+                orchestrator._load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+        except Exception as exc:
+            print(f"[/feedback embedding error] {type(exc).__name__}: {exc}",
+                  flush=True)
+    try:
+        outcome = feedback_store.record(
+            question=question,
+            routed_domain=routed,
+            fused_confidence=req.fused_confidence,
+            rating=req.rating,
+            corrected_domain=corrected,
+            embedding=embedding,
+        )
+    except Exception as exc:
+        print(f"[/feedback error] {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "could not record feedback"})
+    return {
+        "status": "recorded",
+        # The domain this rating confirmed as a few-shot example (null when
+        # it taught nothing, e.g. a thumbs-down without a correction).
+        "learned_domain": (outcome["confirmed_domain"]
+                           if embedding is not None else None),
+        "confirmed_examples_stored": feedback_store.confirmed_count(),
+    }
 
 
 @app.post("/ask")

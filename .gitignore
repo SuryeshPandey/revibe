@@ -10,3 +10,6 @@ __pycache__/
 # Source PDFs (re-downloadable, multi-MB scans; the .md files + manifests
 # are the real pipeline artifacts). Also covers the _dropped/ archives.
 data/*/pdfs/
+
+# Runtime feedback store (per-machine ratings + question embeddings)
+data/feedback/

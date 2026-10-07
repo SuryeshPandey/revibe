@@ -84,6 +84,25 @@ BARE_NAME_CLARIFY_CONF = 0.55
 # clarify ("dean"/"scset" are out-of-vocabulary, so the name heuristic
 # reads them as a person's name). Sits inside the ROUTE band.
 LEADERSHIP_ROUTE_CONF = 0.90
+# Few-shot feedback memory (feedback_store.py): user-confirmed
+# {question, domain} examples nudge routing when a NEW question is close
+# enough (cosine of raw question embeddings, question-to-question).
+# Thresholds were calibrated EMPIRICALLY on text-embedding-3-small with
+# real campus questions: paraphrases of the same question score 0.51-0.81
+# ("minimum attendance?" vs "attendance requirement for exams?" = 0.51;
+# "B.Tech AI fee?" vs "how much does btech ai cost?" = 0.81) while
+# different questions score 0.08-0.41 even with shared vocabulary
+# ("B.Tech AI fee" vs "hostel fee" = 0.41, cross-domain max ~0.28).
+# Below SIM: no effect, reported honestly in the trace. At or above SIM
+# with the SAME domain the router chose: reinforcement boost. At or
+# above OVERRIDE with a DIFFERENT domain: the user's correction wins
+# (near-duplicate territory). Between the two with a different domain:
+# the confirmed domain is only ADDED as a clarify candidate — a weak
+# match never overrides the classifier.
+FEWSHOT_SIM_THRESHOLD = 0.45
+FEWSHOT_OVERRIDE_SIM = 0.70
+FEWSHOT_BOOST = 0.10        # added to fused confidence on reinforcement
+FEWSHOT_CONF_CAP = 0.97     # boosted confidence never claims certainty
 
 REQUIRED_ENV = [
     "AZURE_OPENAI_ENDPOINT",
@@ -651,7 +670,7 @@ def _fuse(question: str, routing: dict):
     embedding API error, falls back to the raw LLM confidence.
     """
     from openai import OpenAIError
-    from routing_confidence import domain_similarities
+    from routing_confidence import domain_similarities, question_embedding
 
     llm_conf = routing["confidence"]
     chosen = routing["domain"]
@@ -661,8 +680,14 @@ def _fuse(question: str, routing: dict):
             "llm": llm_conf, "sim_norm": None, "agreement": None}
 
     try:
-        sims = domain_similarities(
+        # The raw question embedding is computed ONCE and reused for both
+        # the domain-similarity signal and the feedback few-shot match
+        # (carried out via fuse_detail["q_emb"]) — no extra API call.
+        q_emb = question_embedding(
             question, _openai(), _load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+        sims = domain_similarities(
+            question, _openai(), _load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"],
+            q_emb=q_emb)
     except OpenAIError as exc:
         print(f"[openai error during similarity: {type(exc).__name__}]",
               file=sys.stderr)
@@ -690,7 +715,8 @@ def _fuse(question: str, routing: dict):
             fused = floored
             note += " — agreement floor applied (low-sim proper-noun query)"
     return fused, raw, note, sorted(sims.items(), key=lambda kv: -kv[1]), {
-        "llm": llm_conf, "sim_norm": norm, "agreement": agreement}
+        "llm": llm_conf, "sim_norm": norm, "agreement": agreement,
+        "q_emb": q_emb}
 
 
 # A clarify-band question is "genuinely cross-domain" when the embedding
@@ -748,6 +774,136 @@ def _fused_note(agreement, band: str) -> str:
     if agreement == "agree":
         return "LLM and meaning-match agree"
     return "Single-signal routing (no fusion on this path)"
+
+
+# --------------------------------------------------------------------------- #
+# Live learning from feedback — few-shot example memory                        #
+# --------------------------------------------------------------------------- #
+
+def _apply_feedback_learning(route_question, routing, conf, fuse_detail,
+                             trace):
+    """Consult the confirmed-feedback store and nudge routing when a
+    genuinely similar confirmed example exists. Returns the (possibly
+    boosted/overridden) confidence; mutates routing/trace in place.
+
+    HONEST by construction: every call appends a "Learned from feedback"
+    trace step with the real nearest match (or the real reason none
+    applied). With an empty store, or no match above FEWSHOT_SIM_THRESHOLD,
+    routing is untouched — identical behavior to before this feature.
+    Never raises: any failure degrades to "no learning applied".
+    """
+    try:
+        import feedback_store
+
+        q_emb = (fuse_detail or {}).get("q_emb")
+        if q_emb is None:
+            # Fusion didn't run (domain "none" or embedding error) — embed
+            # here so corrections can still rescue misrouted questions.
+            try:
+                from routing_confidence import question_embedding
+                q_emb = question_embedding(
+                    route_question, _openai(),
+                    _load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+            except Exception:
+                q_emb = None
+        if q_emb is None:
+            trace.append(_trace_step(
+                "Learned from feedback",
+                "Could not compare against past feedback (embedding "
+                "unavailable) — routing unchanged",
+                {"applied": False, "reason": "embedding unavailable"}))
+            return conf
+
+        match = feedback_store.best_match(q_emb)
+        if match is None:
+            trace.append(_trace_step(
+                "Learned from feedback",
+                "No confirmed feedback stored yet — routing ran purely on "
+                "the live signals",
+                {"applied": False,
+                 "reason": "no similar confirmed feedback yet"}))
+            return conf
+
+        sim = match["similarity"]
+        base = {"matched_question": match["question"],
+                "confirmed_domain": match["domain"],
+                "similarity": round(sim, 3)}
+        if sim < FEWSHOT_SIM_THRESHOLD:
+            trace.append(_trace_step(
+                "Learned from feedback",
+                f"Nearest confirmed example ('{match['question']}', "
+                f"{match['domain']}) is only sim {sim:.2f} < "
+                f"{FEWSHOT_SIM_THRESHOLD:.2f} — not similar enough, "
+                "routing unchanged",
+                {**base, "applied": False,
+                 "reason": "no similar confirmed feedback "
+                           f"(nearest sim {sim:.2f} below threshold "
+                           f"{FEWSHOT_SIM_THRESHOLD:.2f})"}))
+            return conf
+
+        chosen = routing["domain"]
+        name = (get_domain(match["domain"]) or {}).get(
+            "display_name", match["domain"])
+        if match["domain"] == chosen:
+            boosted = min(FEWSHOT_CONF_CAP, conf + FEWSHOT_BOOST)
+            trace.append(_trace_step(
+                "Learned from feedback",
+                f"Matched a past confirmed example "
+                f"('{match['question']}', rated correct for "
+                f"{match['domain']}, sim {sim:.2f}) → reinforced "
+                f"{match['domain']} (confidence {conf:.2f} → "
+                f"{boosted:.2f})",
+                {**base, "applied": True, "effect": "reinforced",
+                 "confidence_before": round(conf, 3),
+                 "confidence_after": round(boosted, 3)}))
+            routing["reason"] += (f" [feedback: reinforced by confirmed "
+                                  f"example sim {sim:.2f}]")
+            return boosted
+        if sim >= FEWSHOT_OVERRIDE_SIM:
+            # Near-duplicate of a question the user explicitly confirmed
+            # for a DIFFERENT domain — the human correction wins.
+            new_conf = max(conf, ROUTE_THRESHOLD + 0.05)
+            trace.append(_trace_step(
+                "Learned from feedback",
+                f"A near-identical question ('{match['question']}', sim "
+                f"{sim:.2f}) was confirmed for {name} — followed the "
+                f"user's correction over the classifier's "
+                f"'{chosen}'",
+                {**base, "applied": True, "effect": "overrode",
+                 "classifier_domain": chosen,
+                 "confidence_before": round(conf, 3),
+                 "confidence_after": round(new_conf, 3)}))
+            routing["domain"] = match["domain"]
+            routing["candidates"] = [match["domain"]]
+            routing["multi_domains"] = []
+            routing["reason"] += (f" [feedback: overrode '{chosen}' with "
+                                  f"confirmed '{match['domain']}' "
+                                  f"(sim {sim:.2f})]")
+            return new_conf
+        # Similar-but-not-near-duplicate with a different domain: too weak
+        # to override, strong enough to surface as a clarify candidate.
+        if match["domain"] not in routing["candidates"]:
+            routing["candidates"] = (routing["candidates"]
+                                     + [match["domain"]])
+        trace.append(_trace_step(
+            "Learned from feedback",
+            f"A similar question ('{match['question']}', sim {sim:.2f}) "
+            f"was confirmed for {name} — added it as a candidate, but "
+            f"sim < {FEWSHOT_OVERRIDE_SIM:.2f} so the classifier's "
+            f"'{chosen}' stands",
+            {**base, "applied": True, "effect": "added_candidate",
+             "classifier_domain": chosen}))
+        routing["reason"] += (f" [feedback: confirmed '{match['domain']}' "
+                              f"added as candidate (sim {sim:.2f})]")
+        return conf
+    except Exception as exc:  # learning must never break answering
+        print(f"[feedback learning error: {type(exc).__name__}: {exc}]",
+              file=sys.stderr)
+        trace.append(_trace_step(
+            "Learned from feedback",
+            "Feedback memory unavailable — routing unchanged",
+            {"applied": False, "reason": "feedback store error"}))
+        return conf
 
 
 # --------------------------------------------------------------------------- #
@@ -851,6 +1007,25 @@ def _greeting_kind(question: str):
 
 
 def answer(question: str, context: dict = None) -> dict:
+    """Public entry point: _answer_impl plus the closing "Feedback" trace
+    step — EVERY answer invites a rating, and the step carries the real
+    size of the confirmed-example store (0 until someone actually rates)."""
+    result = _answer_impl(question, context)
+    try:
+        import feedback_store
+        stored = feedback_store.confirmed_count()
+    except Exception:
+        stored = None
+    result.setdefault("reasoning_trace", []).append(_trace_step(
+        "Feedback",
+        "Rate this answer to improve routing — a thumbs-up confirms this "
+        "route; a thumbs-down lets you name the right domain. Confirmed "
+        "examples steer future similar questions.",
+        {"confirmed_examples_stored": stored}))
+    return result
+
+
+def _answer_impl(question: str, context: dict = None) -> dict:
     """Route a question through the band policy, on fused confidence.
 
     `context` (optional) carries {last_specialist, last_ayebot_session_id}
@@ -1134,6 +1309,11 @@ def answer(question: str, context: dict = None) -> dict:
                                           if fuse_detail["agreement"]
                                           == "disagree" else None),
                  "fused_confidence": round(conf, 3)}))
+        # Live learning: a genuinely similar user-confirmed example can
+        # reinforce, add a candidate, or (near-duplicates only) override.
+        # Appends an HONEST "Learned from feedback" trace step either way.
+        conf = _apply_feedback_learning(route_question, routing, conf,
+                                        fuse_detail, trace)
         if fuse_note:
             routing["reason"] += f" [{fuse_note}]"
         if reason_suffix:
