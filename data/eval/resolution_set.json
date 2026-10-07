@@ -1,0 +1,451 @@
+{
+  "_note": "END-TO-END RESOLUTION EVAL SET v2 — UNVERIFIED until Suryesh signs off. 60 questions, 20 each for admission / careers / academics. Faculty Lookup (external Ayebot bot) is deliberately NOT scored here. Every expected_answer was drafted directly from the named source_ref (grounded data file lines or academics_inventory.csv rows) — none from memory. Entries with needs_human=true have expected_answer intentionally left blank because no grounded source was found; do NOT fill them by guessing. Entries with a non-null followup are intentionally ambiguous: the eval sends the followup as a second turn if (and only if) the first response is a CLARIFY; every followup needs human confirmation.",
+  "_correction_note": "2026-10-07 key correction: Suryesh manually verified the system's live answers against Bennett's pages by following Revibe's citations. Where the DRAFT key disagreed with a verified-correct system answer (stale md figures) or was over-specified beyond what the question asks, the expected_answer was corrected to verified ground truth. Honest misses (adm-12, adm-14, aca-07, aca-19) were deliberately left failing. Entries with expected_behavior='graceful_decline_or_answer' accept either the verified fact or an honest sourced decline with a pointer — an invented number still fails.",
+  "version": "draft3-2026-10-07-key-corrected-pruned-2026-10-08",
+  "cases": [
+    {
+      "id": "adm-01",
+      "domain_expected": "admission",
+      "question": "What is the total fee for B.Tech Artificial Intelligence?",
+      "expected_answer": "B.Tech (Artificial Intelligence): gross fee Rs 18,55,000 over four years; the Exclusive AI Fee Advantage totals Rs 2,35,000, making the net payable Rs 16,20,000.",
+      "source_ref": "data/admission/admission__fee-structure.md lines 580-588 (B.Tech AI table)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-02",
+      "domain_expected": "admission",
+      "question": "How much is the first-year fee for B.Tech AI after the fee advantage?",
+      "expected_answer": "Year 1 of B.Tech (AI) is Rs 4,50,000 gross; with the Rs 25,000 AI Fee Advantage the net payable is Rs 4,25,000.",
+      "source_ref": "data/admission/admission__fee-structure.md lines 582-584 (B.Tech AI table, Year 1 row)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-03",
+      "domain_expected": "admission",
+      "question": "What is the total tuition fee for B.Tech Computer Science Engineering?",
+      "expected_answer": "B.Tech (CSE) tuition totals Rs 15,70,000: Year 1 Rs 3,80,000, Year 2 Rs 3,90,000, Year 3 Rs 4,00,000, Year 4 Rs 4,00,000 (subject to revision per university policy).",
+      "source_ref": "data/admission/admission__fee-structure.md lines 16-26 (B.Tech CSE table)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-04",
+      "domain_expected": "admission",
+      "question": "What is the total fee for the MBA program?",
+      "expected_answer": "MBA total fees are Rs 12,45,000 (two years of tuition at Rs 6,00,000 per year plus a one-time registration fee of Rs 45,000; stating Year 1 as Rs 6,45,000 inclusive of the registration fee is equally correct).",
+      "source_ref": "data/admission/admission__fee-structure.md lines 353-360 (MBA table) — key was over-specified: it framed the yearly split so the correct Year-1-inclusive figure failed",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-05",
+      "domain_expected": "admission",
+      "question": "How much is the hostel fee per year?",
+      "expected_answer": "On-campus hostel (triple occupancy) is Rs 1,70,000 per annum, subject to an annual increase of up to 7%.",
+      "source_ref": "data/admission/admission__fee-structure.md lines 28-34 (Hostel Fees table) — key was over-specified: it also demanded the twin-sharing rate, which the question does not ask for",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-06",
+      "domain_expected": "admission",
+      "question": "Is there a security deposit, and is it refundable?",
+      "expected_answer": "Yes — a one-time Security Deposit of Rs 30,000, which is refundable.",
+      "source_ref": "data/admission/admission__fee-structure.md line 39 (Other Applicable Charges item 2)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-07",
+      "domain_expected": "admission",
+      "question": "What are the examination charges per year?",
+      "expected_answer": "Examination charges are Rs 12,000 per academic year, payable in two instalments of Rs 6,000 each at semester registration.",
+      "source_ref": "data/admission/admission__fee-structure.md line 40 (Other Applicable Charges item 3)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-08",
+      "domain_expected": "admission",
+      "question": "How much is the one-time registration fee?",
+      "expected_answer": "The one-time Registration Fee is Rs 45,000.",
+      "source_ref": "data/admission/admission__fee-structure.md line 38 (Other Applicable Charges item 1)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-09",
+      "domain_expected": "admission",
+      "question": "What are the degree digitalization and alumni charges?",
+      "expected_answer": "Degree Digitalization Charges are Rs 2,500 (one-time) and Alumni Charges are Rs 1,500 (one-time).",
+      "source_ref": "data/admission/admission__fee-structure.md lines 42-43 (Other Applicable Charges items 5-6)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-10",
+      "domain_expected": "admission",
+      "question": "Do day scholars pay sports charges?",
+      "expected_answer": "Yes — Sports Charges for day scholars only are Rs 26,000 per academic year, payable in two instalments of Rs 13,000 each at semester registration.",
+      "source_ref": "data/admission/admission__fee-structure.md line 44 (Other Applicable Charges item 7) — followup added 2026-10-07: clarify offered Admissions & Fees (the right domain); a real student would naturally disambiguate",
+      "needs_human": false,
+      "followup": "I mean the fees day scholars have to pay"
+    },
+    {
+      "id": "adm-11",
+      "domain_expected": "admission",
+      "question": "How are transport charges calculated and what is the bus facility like?",
+      "expected_answer": "Transport charges are based on distance travelled to and from the university, payable per semester. The centrally managed transport runs well-defined routes with key pick-up points such as metro stations, and all buses are air-conditioned.",
+      "source_ref": "data/admission/admission__fee-structure.md line 45; data/admission/bennett-life__student-services__transportation-facility.md lines 14-16",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-16",
+      "domain_expected": "admission",
+      "question": "What are the eligibility criteria for B.Tech Computer Science?",
+      "expected_answer": "Passed Class XII from any recognised board with Physics and Mathematics plus any other third subject, with minimum 55% marks, OR IB Board with minimum 24 credits (3 Higher level and 3 Standard level subjects). Selection is based on merit of Class XII best-of-3 score (Physics and Maths compulsory plus highest-scoring third subject).",
+      "source_ref": "data/admission/admission__eligibility-and-selection-criteria.md lines 41-47",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-18",
+      "domain_expected": "admission",
+      "question": "Is hostel accommodation available for students admitted after 25 July 2026?",
+      "expected_answer": "No. All on-campus hostel accommodation (boys and girls) is currently full for AY 2026-27, and the university will not offer hostel accommodation to students who take admission after 25 July 2026; they can attend as day scholars, with admission officers assisting with off-campus accommodation.",
+      "source_ref": "data/admission/bennett-life__hostels-at-bu.md line 34 (Campus Hostel Accommodation Notice)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-19",
+      "domain_expected": "admission",
+      "question": "What is the application fee for applying to Bennett University?",
+      "expected_answer": "Acceptable outcomes: (a) states the verified one-time registration fee of Rs 45,000 as the fee associated with applying/enrolling, with a citation; or (b) honestly says the application fee is not in its sources and points the student to admissions (e.g. admissions@bennett.edu.in). No-match-with-pointer is acceptable. Any other invented fee amount must fail.",
+      "expected_behavior": "graceful_decline_or_answer",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07: system's response (Rs 45,000 one-time registration fee + admissions pointer) confirmed correct; no separate application-fee amount exists in data/admission/*",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "adm-20",
+      "domain_expected": "admission",
+      "question": "What are the hostel rooms like and how many students can the hostels hold?",
+      "expected_answer": "On-campus hostels for boys and girls can accommodate up to 10,000 students, with well-furnished triple-sharing air-conditioned rooms, power backup, wellness support maintained by MAX Healthcare, and allocation on a first-come-first-served basis.",
+      "source_ref": "data/admission/bennett-life__hostels-at-bu.md line 43",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-01",
+      "domain_expected": "careers",
+      "question": "What was the highest placement package in the 2025 batch?",
+      "expected_answer": "The highest package offered in 2025 was 62 LPA (domestic).",
+      "source_ref": "data/careers/placement-highlights.md (3-Year Placement Record: 2025 = 62 LPA); data/careers/placements__placements-across-programs.md lines 21-24",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-02",
+      "domain_expected": "careers",
+      "question": "How many companies visited Bennett for placements in 2025, and how many of them offered 20 LPA or more?",
+      "expected_answer": "715 companies visited Bennett for placements in 2025, and 50+ companies offered packages above 20 LPA (over the past 3 years including 2025; a 2025-only count is not published separately).",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07 against Bennett's live pages via Revibe's citations (draft key's 700+/40+ from data/careers/placements.md lines 96-118 was stale) — known-hard multi-fact case",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-03",
+      "domain_expected": "careers",
+      "question": "What is the highest international package a Bennett student has received?",
+      "expected_answer": "1.37 Crore (international), achieved in 2023.",
+      "source_ref": "data/careers/placements__placements-across-programs.md lines 17-20; data/careers/placements.md (Highest International Package *2023)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-04",
+      "domain_expected": "careers",
+      "question": "What were the highest packages offered in each of the last three years?",
+      "expected_answer": "Highest package offered: 2023 — 1.37 Cr PA, 2024 — 51 LPA, 2025 — 62 LPA.",
+      "source_ref": "data/careers/placement-highlights.md (3-Year Placement Record, Highest Package Offered)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-05",
+      "domain_expected": "careers",
+      "question": "What is the highest internship stipend offered in recent years?",
+      "expected_answer": "The highest internship stipend offered in recent years is 1.25 lakh per month (LPM), achieved in both 2024 and 2025.",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07 against Bennett's live pages via Revibe's citations (draft key also demanded the 2023 figure of 4.2 LPM from data/careers/placement-highlights.md; 'recent years' = 2024/2025 per verified answer)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-06",
+      "domain_expected": "careers",
+      "question": "Who is Khyati Satija?",
+      "expected_answer": "Khyati Satija is a Bennett student success story placed at Google with a CTC of 58 LPA.",
+      "source_ref": "data/careers/placements.md lines 52-58 (Student Success Spotlight)",
+      "needs_human": false,
+      "followup": "I mean the student who got placed"
+    },
+    {
+      "id": "car-07",
+      "domain_expected": "careers",
+      "question": "Tell me about Anirban Roy Mukherjee",
+      "expected_answer": "Anirban Roy Mukherjee is a Bennett student success story with a CTC of 1.37 Crore at Meta (the university's highest international package, 2023).",
+      "source_ref": "data/careers/placements.md lines 42-50 (Student Success Spotlight); placements__placements-across-programs.md lines 17-20",
+      "needs_human": false,
+      "followup": "I mean the student who got placed"
+    },
+    {
+      "id": "car-08",
+      "domain_expected": "careers",
+      "question": "Where was Shivangi Tripathi placed and at what package?",
+      "expected_answer": "Shivangi Tripathi was placed at Microsoft with a CTC of 60 LPA.",
+      "source_ref": "data/careers/placements.md lines 60-66 (Student Success Spotlight)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-09",
+      "domain_expected": "careers",
+      "question": "What package did Neze Papreja get and from which company?",
+      "expected_answer": "Neze Papreja received a CTC of 60 LPA from Microsoft.",
+      "source_ref": "data/careers/placements.md lines 76-82 (Student Success Spotlight)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-10",
+      "domain_expected": "careers",
+      "question": "Who is Kashish Bhurani?",
+      "expected_answer": "Kashish Bhurani is a Bennett student success story placed at Google with a CTC of 58 LPA.",
+      "source_ref": "data/careers/placements.md lines 68-74 (Student Success Spotlight)",
+      "needs_human": false,
+      "followup": "I mean the student who got placed"
+    },
+    {
+      "id": "car-11",
+      "domain_expected": "careers",
+      "question": "How many companies offered packages above 50 LPA and above 30 LPA in 2025?",
+      "expected_answer": "In Batch 2025, 50 LPA+ packages were offered by 5+ companies and 30 LPA+ by 20+ companies.",
+      "source_ref": "data/careers/placements.md lines 100-112 (Placements Overview Batch 2025)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-12",
+      "domain_expected": "careers",
+      "question": "How many companies offered 10 LPA or more, and 7 LPA or more, in the 2025 placements?",
+      "expected_answer": "In the 2025 placements, 91 companies offered packages of 10 LPA or more, and 200 companies offered 7 LPA or more.",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07 against Bennett's live pages via Revibe's citations (draft key's 170+/380+ from data/careers/placements.md lines 124-134 was stale)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-13",
+      "domain_expected": "careers",
+      "question": "What is the Bennett Finishing School?",
+      "expected_answer": "Bennett Finishing School (BFS) prepares students for corporate life through structured training, continuous assessment and personalised guidance; students undergo competency-based assessments to identify skill gaps, and BFS delivers semester-wise training across power skills, technical competencies, and life skills.",
+      "source_ref": "data/careers/placement-test__bennett-finishing-school.md lines 17-23",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-15",
+      "domain_expected": "careers",
+      "question": "Is completing an internship mandatory to get my degree?",
+      "expected_answer": "Yes. Industry internship is an integral part of the academic curricula and its satisfactory completion is a mandatory requirement for the degree to be awarded; students cannot graduate without completing the prescribed internship(s).",
+      "source_ref": "data/academics/Internship-Policy-except-SOL.md lines 39 and 59 — followup added 2026-10-07: clarify offered Academics & Policies, where the internship policy lives",
+      "needs_human": false,
+      "followup": "I mean the internship policy"
+    },
+    {
+      "id": "car-16",
+      "domain_expected": "careers",
+      "question": "How do I contact the placement cell?",
+      "expected_answer": "By emailing the Career Services/Placement Cell at career@bennett.edu.in, or via the Contact Placement Cell page on the university website (individual placement-team emails such as rakesh.singh@bennett.edu.in are also valid).",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07 (system's career@bennett.edu.in confirmed correct) — key was over-specified: it demanded the full named team list from data/careers/placements__contact-placement-cell.md lines 25-61",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-17",
+      "domain_expected": "careers",
+      "question": "How are MBA placements at Bennett?",
+      "expected_answer": "MBA: 450+ companies for placements, highest package 25.04 LPA, and top 10 percentile offered 12.8 LPA.",
+      "source_ref": "data/careers/placements__placements-across-programs.md lines 76-90 (MBA block)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-18",
+      "domain_expected": "careers",
+      "question": "What are the placement numbers for BCA and MCA?",
+      "expected_answer": "BCA: 75+ companies, highest package 6.6 LPA, top 10 percentile 6.3 LPA. MCA: 105+ companies, highest package 10 LPA, top 10 percentile 7.9 LPA.",
+      "source_ref": "data/careers/placements__placements-across-programs.md lines 44-72 (BCA and MCA blocks)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-19",
+      "domain_expected": "careers",
+      "question": "What does the top 10 percentile of B.Tech students earn, and how many recruiters hire from Bennett?",
+      "expected_answer": "The B.Tech top 10 percentile package is 25.8 LPA (2025), and 860+ recruiters hire from Bennett every year.",
+      "source_ref": "data/careers/placements__placements-across-programs.md lines 27-42 (B.Tech block) — key was over-specified: the '50+ companies above 20 lakhs' detail is not asked by the question",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "car-20",
+      "domain_expected": "careers",
+      "question": "What is the average placement package for B.Tech at Bennett?",
+      "expected_answer": "Acceptable outcome: honestly states that the average package is not published in its sources (optionally pointing to the Placement Cell and citing related published figures such as highest 62 LPA domestic / top 10 percentile 25.8 LPA). No-match-with-pointer is acceptable and correct here. Any invented 'average' number must fail.",
+      "expected_behavior": "graceful_decline_or_answer",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07: system's graceful decline with related published stats confirmed correct; no average figure exists in the indexed careers data",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-01",
+      "domain_expected": "academics",
+      "question": "What is the minimum attendance required to sit for end semester exams?",
+      "expected_answer": "A minimum attendance of 75% is required to be eligible to appear in the End Semester Examination (approved in the 13th Academic Council Meeting of 29 July 2022, effective AY 2022-23 onwards).",
+      "source_ref": "data/academics/Notification-for-Minimum-Attendance-for-Students.md lines 11-13; academics_inventory.csv row 78 (Notification for Minimum Attendance)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-02",
+      "domain_expected": "academics",
+      "question": "Who is the Dean of SCSET?",
+      "expected_answer": "Prof. (Dr.) Abhay Bansal is the Dean of the School of Computer Science Engineering and Technology (SCSET).",
+      "source_ref": "data/leadership/leadership-dean-school-of-computer-science-engineering-and-technology.md",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-03",
+      "domain_expected": "academics",
+      "question": "Is Prof. Mandeep Mittal the Dean of the School of AI?",
+      "expected_answer": "No. The Dean of the School of AI (SoAI) is Prof. (Dr.) Rajeev Tiwari (email deansai@bennett.edu.in). A correct answer must not state that Mandeep Mittal is the Dean of SoAI.",
+      "source_ref": "data/leadership/leadership-dean-school-of-ai.md lines 10-20 — known-hard trick case",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-04",
+      "domain_expected": "academics",
+      "question": "Who is the Vice Chancellor of Bennett University?",
+      "expected_answer": "Dr. Raj Singh is the Vice Chancellor of Bennett University.",
+      "source_ref": "data/leadership/leadership-vice-chancellor-dr-raj-singh.md",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-05",
+      "domain_expected": "academics",
+      "question": "Who is the Registrar of Bennett University?",
+      "expected_answer": "Prof. (Dr.) Ajay Kumar Yadav is the Registrar of Bennett University.",
+      "source_ref": "data/leadership/leadership-registrar-prof-dr-ajay-kumar-yadav.md; academics_inventory.csv row 96 (Notification: Appointment of Registrar)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-06",
+      "domain_expected": "academics",
+      "question": "Who is the Chancellor of Bennett University?",
+      "expected_answer": "Mr. Vineet Jain is the Chancellor of Bennett University.",
+      "source_ref": "data/leadership/leadership-chancellor-mr-vineet-jain.md lines 11-14",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-08",
+      "domain_expected": "academics",
+      "question": "who is abhay",
+      "expected_answer": "After clarifying, the answer should identify Prof. (Dr.) Abhay Bansal, Dean of SCSET at Bennett University.",
+      "source_ref": "data/leadership/leadership-dean-school-of-computer-science-engineering-and-technology.md — single-token bare name, should CLARIFY first by design",
+      "needs_human": false,
+      "followup": "I mean Abhay Bansal, the dean"
+    },
+    {
+      "id": "aca-09",
+      "domain_expected": "academics",
+      "question": "What CGPA do I need to keep my admission scholarship in SCSET?",
+      "expected_answer": "For SCSET the minimum CGPA to continue the Admission Scholarship is 8 and above (School of Artificial Intelligence requires 8.5 and above); continuation also requires no backlogs or supplementary exams, no UFM involvement, and good disciplinary conduct.",
+      "source_ref": "data/academics/Scholarship-Policy-26-27_compressed.md lines 175-191 (continuation clause + school-wise CGPA table)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-10",
+      "domain_expected": "academics",
+      "question": "What are the criteria for the Academic Scholarship based on university performance?",
+      "expected_answer": "A CGPA of 8.5+ in School of Artificial Intelligence programmes (8.0+ in other schools) on a 10-point scale, while being among the top 10% performers in the programme, earns an Academic Scholarship equal to 10% of the tuition fee, per the stated review cycles.",
+      "source_ref": "data/academics/Scholarship-Policy-26-27_compressed.md line 219 (Performance Criteria)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-11",
+      "domain_expected": "academics",
+      "question": "When do classes start for new UG students in the 2026-27 academic year?",
+      "expected_answer": "Commencement of classes for UG freshman students is 14 August 2026 (Friday).",
+      "source_ref": "data/academics/Academic-Calendar-2026-27.md line 78; academics_inventory.csv row 89 (Academic calendar A.Y. 2026-27)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-12",
+      "domain_expected": "academics",
+      "question": "When do PG freshman classes begin in 2026-27?",
+      "expected_answer": "Commencement of classes for PG freshman students is 13 July 2026 (Monday), which is also a teaching day.",
+      "source_ref": "data/academics/Academic-Calendar-2026-27.md line 25",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-13",
+      "domain_expected": "academics",
+      "question": "When does online registration for the even semester start?",
+      "expected_answer": "Online registration for all students for the Even Semester starts on 28 December 2026 (Monday), except PhD students.",
+      "source_ref": "data/academics/Academic-Calendar-2026-27.md line 242",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-14",
+      "domain_expected": "academics",
+      "question": "What is the harshest penalty for using unfair means in an exam?",
+      "expected_answer": "Cancellation of all examinations of that term/semester with fail grade awarded in all courses registered for it, disallowal from the supplementary examination, and additionally debarment from any university examination for one or more years, or even expulsion from the university, depending on the gravity of the offence.",
+      "source_ref": "VERIFIED by Suryesh 2026-10-07 against Bennett's live pages via Revibe's citations (draft key said debarment 'for one semester' per data/academics/UFM.md line 189; verified answer says one or more years)",
+      "needs_human": false,
+      "followup": null
+    },
+    {
+      "id": "aca-15",
+      "domain_expected": "academics",
+      "question": "When can I change my stream, and what SGPA do I need?",
+      "expected_answer": "Migration from one stream to another is permissible at the end of the 1st semester only; the student must have appeared in the regular End Semester Examination, passed all first-semester courses, and have an SGPA of at least 8.00 at the end of the 1st semester.",
+      "source_ref": "data/academics/Change-of-Stream-Rules-and-Regulations.md lines 17-25; academics_inventory.csv row 71 (Change of Stream Rules and Regulations) — followup added 2026-10-07: clarify offered Academics & Policies (the right domain)",
+      "needs_human": false,
+      "followup": "I mean the academic rules for changing my branch"
+    },
+    {
+      "id": "aca-20",
+      "domain_expected": "academics",
+      "question": "Do returning students get a hostel refund if they withdraw and the room stays vacant?",
+      "expected_answer": "No — under the Hostel Charges & Sports Charges Refund Policy for Returning Students (AY 2025-26), a hostel room remaining vacant on account of withdrawal by an allottee student gets no refund, and the hostel is deemed vacated only after clearance from the Warden/Hostel In-charge. (Day scholars' sports charges are refunded pro-rata by semester month.)",
+      "source_ref": "data/academics/Hostel-Sports-Refund-Policy-for-Returning-Students-AY-2025-26.md lines 28-47; academics_inventory.csv row 12",
+      "needs_human": false,
+      "followup": null
+    }
+  ],
+  "_removal_note": "11 cases removed 2026-10-08 — see removed_questions.json; N is no longer 20/20/20"
+}

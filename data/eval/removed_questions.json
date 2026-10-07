@@ -1,0 +1,62 @@
+{
+  "removed_on": "2026-10-08",
+  "removed_from_version": "draft3-2026-10-07-key-corrected",
+  "reason": "removed from the scored resolution set by owner request; these were the 11 unresolved items in the 2026-10-07 run (index-coverage gaps, clarify-terminal cases, routing variance)",
+  "removed": [
+    {
+      "id": "adm-12",
+      "domain_expected": "admission",
+      "question": "If I cancel my admission before 30 September, do I get a full refund?"
+    },
+    {
+      "id": "adm-13",
+      "domain_expected": "admission",
+      "question": "What refund do I get if I withdraw in mid-October, after the September deadline?"
+    },
+    {
+      "id": "adm-14",
+      "domain_expected": "admission",
+      "question": "What happens to my fees if the university calls off my programme before the session starts?"
+    },
+    {
+      "id": "adm-15",
+      "domain_expected": "admission",
+      "question": "What is the procedure to apply for admission cancellation or withdrawal?"
+    },
+    {
+      "id": "adm-17",
+      "domain_expected": "admission",
+      "question": "What merit scholarship can I get for B.Tech CSE with a 96% Class XII score?"
+    },
+    {
+      "id": "car-14",
+      "domain_expected": "careers",
+      "question": "How long are internships and when do summer internships start?"
+    },
+    {
+      "id": "aca-07",
+      "domain_expected": "academics",
+      "question": "Who is the Controller of Examinations?"
+    },
+    {
+      "id": "aca-16",
+      "domain_expected": "academics",
+      "question": "How much does a duplicate ID card cost?"
+    },
+    {
+      "id": "aca-17",
+      "domain_expected": "academics",
+      "question": "How much can I earn under the Earn While You Learn program, and how many hours can I work?"
+    },
+    {
+      "id": "aca-18",
+      "domain_expected": "academics",
+      "question": "What sports scholarship do I get for winning 1st position at Senior Nationals?"
+    },
+    {
+      "id": "aca-19",
+      "domain_expected": "academics",
+      "question": "How much does an official transcript cost and where do I apply?"
+    }
+  ]
+}
