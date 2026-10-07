@@ -13,3 +13,11 @@ data/*/pdfs/
 
 # Runtime feedback store (per-machine ratings + question embeddings)
 data/feedback/
+
+# Runtime auth + escalation stores (local-dev fallbacks; users.json holds
+# password hashes — never commit)
+data/auth/
+data/escalations/
+
+# Runtime domain enabled/disabled state (local-dev fallback)
+data/domain_state/

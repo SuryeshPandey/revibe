@@ -25,3 +25,8 @@ requests>=2.31
 #   run: uvicorn api:app --reload --port 8000
 fastapi>=0.110
 uvicorn>=0.29
+
+# Auth: bcrypt password hashing + JWT session tokens (auth_store.py)
+#   pip install bcrypt PyJWT
+bcrypt>=4.1
+PyJWT>=2.8

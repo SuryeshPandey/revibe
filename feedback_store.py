@@ -83,12 +83,22 @@ def _load():
 
 
 def record(question: str, routed_domain: str, fused_confidence,
-           rating: str, corrected_domain=None, embedding=None) -> dict:
+           rating: str, corrected_domain=None, embedding=None,
+           source=None, username=None) -> dict:
     """Persist one feedback record; returns {stored, confirmed_domain}.
 
     Appends to the JSONL and, when the record confirms a domain AND has an
     embedding, makes it immediately available to best_match() — learning
     works from the very next question, no restart needed.
+
+    `source` is an audit tag only ("admin" for admin queue assignments;
+    None for student thumbs). It is stored with the record but deliberately
+    ignored by ingest/matching — an admin example carries exactly the same
+    weight as a thumbs one.
+
+    `username` is likewise an audit/accountability tag only (the logged-in
+    account that sent the rating). Stored with the record, ignored by
+    ingest/matching — it never changes what a rating teaches.
     """
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -98,6 +108,8 @@ def record(question: str, routed_domain: str, fused_confidence,
         "rating": rating,
         "corrected_domain": corrected_domain,
         "embedding": embedding,
+        "source": source,
+        "username": username,
     }
     with _lock:
         _load()
@@ -133,6 +145,34 @@ def best_match(q_emb):
             best = {"question": ex["question"], "domain": ex["domain"],
                     "similarity": sim}
     return best
+
+
+def count_for_user_today(username: str) -> int:
+    """How many feedback records this user submitted today (local time) —
+    used by the /feedback endpoint's per-user daily rate limit (same
+    pattern as escalation_store.count_for_user_today). Reads the raw
+    JSONL: the in-memory map only keeps confirmed examples."""
+    today = time.strftime("%Y-%m-%d")
+    count = 0
+    with _lock:
+        try:
+            with open(STORE_PATH, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        entry = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(entry, dict):
+                        continue
+                    if entry.get("username") == username and \
+                            (entry.get("ts") or "").startswith(today):
+                        count += 1
+        except FileNotFoundError:
+            pass
+    return count
 
 
 def confirmed_count() -> int:

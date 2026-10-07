@@ -22,7 +22,7 @@ import sys
 from dotenv import load_dotenv
 
 import citations
-from domains import DOMAINS, get_domain
+from domains import DOMAINS, active_domains, get_active_domain, get_domain
 
 # --------------------------------------------------------------------------- #
 # CONFIG — tune the bands here.                                                #
@@ -149,7 +149,7 @@ def _openai():
 def _routing_prompt() -> str:
     lines = ["You route student questions to Bennett University assistant "
              "domains. The domains are:\n"]
-    for d in DOMAINS:
+    for d in active_domains():  # disabled domains are invisible to the router
         lines.append(f"- key: {d['key']} ({d['display_name']})")
         lines.append(f"  covers: {d['description']}")
         lines.append("  examples: " + " | ".join(d["examples"]))
@@ -194,7 +194,7 @@ def _parse_routing(raw: str) -> dict:
         if not isinstance(value, list):
             return []
         keys = [str(v).lower().strip() for v in value]
-        return [k for k in dict.fromkeys(keys) if get_domain(k)]
+        return [k for k in dict.fromkeys(keys) if get_active_domain(k)]
 
     m = re.search(r"\{.*\}", raw, re.S)
     if not m:
@@ -286,7 +286,7 @@ def _merge_answers(question: str, parts) -> str:
 
 def _domain_overview() -> str:
     return "\n".join(f"- {d['display_name']}: e.g. \"{d['examples'][0]}\""
-                     for d in DOMAINS)
+                     for d in active_domains())
 
 
 # --------------------------------------------------------------------------- #
@@ -649,7 +649,7 @@ def _clarify_choice(message: str, candidates):
         return None
     norm = {w.rstrip("s") for w in words}
     for key in candidates or []:
-        domain = get_domain(key)
+        domain = get_active_domain(key)
         if not domain:
             continue
         aliases = {key.rstrip("s")} | {
@@ -674,8 +674,9 @@ def _fuse(question: str, routing: dict):
 
     llm_conf = routing["confidence"]
     chosen = routing["domain"]
-    if not get_domain(chosen):
-        # "none"/invalid: nothing to fuse
+    if not get_active_domain(chosen):
+        # "none"/invalid/disabled: nothing to fuse (a disabled domain is
+        # also absent from the filtered similarity dict)
         return llm_conf, None, "", None, {
             "llm": llm_conf, "sim_norm": None, "agreement": None}
 
@@ -743,7 +744,7 @@ def _enrich_clarify_candidates(routing, candidates, sim_ranked):
     elif (len(sim_ranked) > 1
           and top_sim - sim_ranked[1][1] <= SIM_CLOSE_MARGIN):
         extra = sim_ranked[1][0]
-    if extra and extra not in base and get_domain(extra):
+    if extra and extra not in base and get_active_domain(extra):
         base.append(extra)
     return base
 
@@ -844,6 +845,19 @@ def _apply_feedback_learning(route_question, routing, conf, fuse_detail,
         chosen = routing["domain"]
         name = (get_domain(match["domain"]) or {}).get(
             "display_name", match["domain"])
+        if not get_active_domain(match["domain"]):
+            # The confirmed example points at a DISABLED domain — noted
+            # honestly, but feedback must never route to a disconnected
+            # domain. Re-enabling the domain makes the example live again.
+            trace.append(_trace_step(
+                "Learned from feedback",
+                f"A confirmed example matched ('{match['question']}', "
+                f"{match['domain']}, sim {sim:.2f}) but that domain is "
+                "currently disabled — not applied, routing unchanged",
+                {**base, "applied": False,
+                 "reason": f"confirmed domain '{match['domain']}' is "
+                           "disabled"}))
+            return conf
         if match["domain"] == chosen:
             boosted = min(FEWSHOT_CONF_CAP, conf + FEWSHOT_BOOST)
             trace.append(_trace_step(
@@ -1122,7 +1136,7 @@ def _answer_impl(question: str, context: dict = None) -> dict:
         }
 
     last_key = context.get("last_specialist")
-    last_domain = get_domain(last_key) if last_key else None
+    last_domain = get_active_domain(last_key) if last_key else None
     followup_kind = _followup_kind(question) if last_domain else None
     # RAG-only: fragment continuations ("from when till when?") that the
     # general detector misses. Gated on a prior RAG turn.
@@ -1318,7 +1332,7 @@ def _answer_impl(question: str, context: dict = None) -> dict:
             routing["reason"] += f" [{fuse_note}]"
         if reason_suffix:
             routing["reason"] += reason_suffix
-    domain = get_domain(routing["domain"])
+    domain = get_active_domain(routing["domain"])
 
     candidates = routing["candidates"]
     multi = routing["multi_domains"]

@@ -16,10 +16,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import citations
+import domain_state
 import feedback_store
 import orchestrator
 import routing_confidence
-from domains import get_domain
+from domains import DOMAINS, get_domain
 
 # --------------------------------------------------------------------------- #
 # CONFIG                                                                       #
@@ -67,61 +68,9 @@ class FeedbackRequest(BaseModel):
     corrected_domain: Optional[str] = None
 
 
-@app.post("/feedback")
-def feedback(req: FeedbackRequest):
-    """Record a thumbs rating; confirmed routes become few-shot examples.
-
-    A thumbs-up on a real domain (or a thumbs-down naming the corrected
-    domain) is stored WITH the question's embedding so the orchestrator can
-    match future similar questions against it. Every rating is appended to
-    the persistent JSONL either way — nothing is faked or dropped.
-    """
-    question = (req.question or "").strip()
-    if not question:
-        raise HTTPException(status_code=422, detail="question is empty")
-    if req.rating not in ("up", "down"):
-        raise HTTPException(status_code=422, detail="rating must be up|down")
-    corrected = (req.corrected_domain or "").strip().lower() or None
-    if corrected and not get_domain(corrected):
-        raise HTTPException(status_code=422, detail="unknown corrected_domain")
-    routed = (req.routed_domain or "").strip().lower()
-
-    # Only a rating that CONFIRMS a real registry domain needs an embedding
-    # (that's what makes it a reusable few-shot example). The embedding is
-    # computed server-side; a transient embedding failure still records the
-    # rating, just without learnability.
-    confirms = corrected if req.rating == "down" else (
-        routed if get_domain(routed) else None)
-    embedding = None
-    if confirms:
-        try:
-            embedding = routing_confidence.question_embedding(
-                question, orchestrator._openai(),
-                orchestrator._load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
-        except Exception as exc:
-            print(f"[/feedback embedding error] {type(exc).__name__}: {exc}",
-                  flush=True)
-    try:
-        outcome = feedback_store.record(
-            question=question,
-            routed_domain=routed,
-            fused_confidence=req.fused_confidence,
-            rating=req.rating,
-            corrected_domain=corrected,
-            embedding=embedding,
-        )
-    except Exception as exc:
-        print(f"[/feedback error] {type(exc).__name__}: {exc}", flush=True)
-        raise HTTPException(status_code=500,
-                            detail={"error": "could not record feedback"})
-    return {
-        "status": "recorded",
-        # The domain this rating confirmed as a few-shot example (null when
-        # it taught nothing, e.g. a thumbs-down without a correction).
-        "learned_domain": (outcome["confirmed_domain"]
-                           if embedding is not None else None),
-        "confirmed_examples_stored": feedback_store.confirmed_count(),
-    }
+# The /feedback endpoint now requires a login (poisoning defense) and is
+# declared BELOW the auth section — Depends(get_current_user) needs the
+# dependency to exist when the route is registered.
 
 
 @app.post("/ask")
@@ -179,3 +128,325 @@ def ask(req: AskRequest):
             "last_domains": result.get("last_domains"),
         },
     }
+
+
+# --------------------------------------------------------------------------- #
+# AUTH (additive) — accounts + session tokens; see auth_store.py.              #
+# Env vars: AUTH_STORE (accounts file), AUTH_JWT_SECRET (token signing),       #
+# ADMIN_USER / ADMIN_PASS (one-time admin seeding at startup).                 #
+# --------------------------------------------------------------------------- #
+
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+import auth_store
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+@app.on_event("startup")
+def _seed_admin_account():
+    auth_store.seed_admin()  # logs + skips when ADMIN_USER/ADMIN_PASS unset
+
+
+class CredentialsRequest(BaseModel):
+    username: str
+    password: str
+
+
+def get_current_user(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+) -> dict:
+    """Resolve `Authorization: Bearer <token>` to {username, role} or 401."""
+    identity = auth_store.verify_token(creds.credentials) if creds else None
+    if not identity:
+        raise HTTPException(status_code=401,
+                            detail="missing or invalid token",
+                            headers={"WWW-Authenticate": "Bearer"})
+    return identity
+
+
+def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="admin role required")
+    return user
+
+
+@app.post("/auth/register", status_code=201)
+def auth_register(req: CredentialsRequest):
+    """Create a 'user' account. Admins exist only via ADMIN_USER seeding."""
+    try:
+        user = auth_store.create_user(req.username, req.password, role="user")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"status": "registered",
+            "username": user["username"], "role": user["role"]}
+
+
+@app.post("/auth/login")
+def auth_login(req: CredentialsRequest):
+    user = auth_store.verify_user(req.username, req.password)
+    if not user:
+        raise HTTPException(status_code=401,
+                            detail="invalid username or password")
+    session = auth_store.issue_token(user["username"], user["role"])
+    return {**session, "username": user["username"], "role": user["role"]}
+
+
+@app.get("/auth/me")
+def auth_me(user: dict = Depends(get_current_user)):
+    """Token-protected test endpoint: who am I?"""
+    return user
+
+
+# --------------------------------------------------------------------------- #
+# FEEDBACK — now login-gated (poisoning defense). Feedback influences          #
+# routing, so each rating must come from an accountable logged-in user:       #
+# 401 without a valid Bearer token, username recorded on the record (audit    #
+# tag only — ignored by learning/matching), and the same 10-per-day-per-user  #
+# cap as /escalate. What a rating stores and teaches is otherwise unchanged.  #
+# --------------------------------------------------------------------------- #
+
+FEEDBACK_PER_DAY = 10
+
+
+@app.post("/feedback")
+def feedback(req: FeedbackRequest, user: dict = Depends(get_current_user)):
+    """Record a thumbs rating; confirmed routes become few-shot examples.
+
+    Requires login. A thumbs-up on a real domain (or a thumbs-down naming
+    the corrected domain) is stored WITH the question's embedding so the
+    orchestrator can match future similar questions against it. Every
+    rating is appended to the persistent JSONL either way — nothing is
+    faked or dropped.
+    """
+    if feedback_store.count_for_user_today(user["username"]) >= \
+            FEEDBACK_PER_DAY:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily feedback limit reached "
+                   f"({FEEDBACK_PER_DAY} per day) — please try again "
+                   f"tomorrow.")
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="question is empty")
+    if req.rating not in ("up", "down"):
+        raise HTTPException(status_code=422, detail="rating must be up|down")
+    corrected = (req.corrected_domain or "").strip().lower() or None
+    if corrected and not get_domain(corrected):
+        raise HTTPException(status_code=422, detail="unknown corrected_domain")
+    if corrected and not domain_state.is_enabled(corrected):
+        # A disconnected domain can't be taught toward: the correction
+        # would store a confirmed example routing couldn't honor.
+        raise HTTPException(status_code=422,
+                            detail="corrected_domain is currently disabled")
+    routed = (req.routed_domain or "").strip().lower()
+
+    # Only a rating that CONFIRMS a real registry domain needs an embedding
+    # (that's what makes it a reusable few-shot example). The embedding is
+    # computed server-side; a transient embedding failure still records the
+    # rating, just without learnability.
+    confirms = corrected if req.rating == "down" else (
+        routed if get_domain(routed) else None)
+    embedding = None
+    if confirms:
+        try:
+            embedding = routing_confidence.question_embedding(
+                question, orchestrator._openai(),
+                orchestrator._load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+        except Exception as exc:
+            print(f"[/feedback embedding error] {type(exc).__name__}: {exc}",
+                  flush=True)
+    try:
+        outcome = feedback_store.record(
+            question=question,
+            routed_domain=routed,
+            fused_confidence=req.fused_confidence,
+            rating=req.rating,
+            corrected_domain=corrected,
+            embedding=embedding,
+            username=user["username"],
+        )
+    except Exception as exc:
+        print(f"[/feedback error] {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "could not record feedback"})
+    return {
+        "status": "recorded",
+        # The domain this rating confirmed as a few-shot example (null when
+        # it taught nothing, e.g. a thumbs-down without a correction).
+        "learned_domain": (outcome["confirmed_domain"]
+                           if embedding is not None else None),
+        "confirmed_examples_stored": feedback_store.confirmed_count(),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# ESCALATION (additive) — logged-in users file dead-end queries for review.    #
+# Writes to escalation_store only; /ask, routing and scoring are untouched.    #
+# --------------------------------------------------------------------------- #
+
+import escalation_store
+
+ESCALATIONS_PER_DAY = 10
+
+
+class EscalateRequest(BaseModel):
+    question: str
+    routed_domain_or_null: Optional[str] = None
+    fused_confidence: Optional[float] = None
+
+
+@app.post("/escalate", status_code=201)
+def escalate(req: EscalateRequest, user: dict = Depends(get_current_user)):
+    """Queue a query the bot couldn't resolve (requires login)."""
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(status_code=422, detail="question is empty")
+    if escalation_store.count_for_user_today(user["username"]) >= \
+            ESCALATIONS_PER_DAY:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily escalation limit reached "
+                   f"({ESCALATIONS_PER_DAY} per day) — please try again "
+                   f"tomorrow.")
+    try:
+        record = escalation_store.add_escalation(
+            question=question,
+            routed_domain_or_null=req.routed_domain_or_null,
+            fused_confidence=req.fused_confidence,
+            escalated_by=user["username"])
+    except Exception as exc:
+        print(f"[/escalate error] {type(exc).__name__}: {exc}", flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "could not record escalation"})
+    return {"status": "escalated", "id": record["id"]}
+
+
+# --------------------------------------------------------------------------- #
+# ADMIN REVIEW QUEUE (additive) — admins see escalations and assign the        #
+# correct domain. The assignment writes a confirmed example through the SAME   #
+# feedback_store.record path a thumbs-down-with-correction uses (tagged        #
+# source="admin" for audit) — routing, boosts and thresholds are untouched.    #
+# --------------------------------------------------------------------------- #
+
+@app.get("/admin/escalations")
+def admin_escalations(status: Optional[str] = None,
+                      admin: dict = Depends(require_admin)):
+    """The escalation queue; ?status=open|resolved filters it."""
+    try:
+        records = escalation_store.list_escalations(status_filter=status)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    return {"escalations": records}
+
+
+class ResolveRequest(BaseModel):
+    assigned_domain: str
+
+
+@app.post("/admin/escalations/{esc_id}/resolve")
+def admin_resolve(esc_id: str, req: ResolveRequest,
+                  admin: dict = Depends(require_admin)):
+    assigned = (req.assigned_domain or "").strip().lower()
+    if not get_domain(assigned):
+        raise HTTPException(status_code=422, detail="unknown assigned_domain")
+    try:
+        record = escalation_store.resolve_escalation(
+            esc_id, assigned, admin["username"])
+    except KeyError:
+        raise HTTPException(status_code=404, detail="escalation not found")
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    # Confirmed example via the EXISTING feedback path — identical mechanism
+    # to a student thumbs-down naming the corrected domain. An embedding
+    # failure still records the assignment, just without learnability
+    # (mirrors /feedback's behavior).
+    embedding = None
+    try:
+        embedding = routing_confidence.question_embedding(
+            record["question"], orchestrator._openai(),
+            orchestrator._load_env()["AZURE_OPENAI_EMBED_DEPLOYMENT"])
+    except Exception as exc:
+        print(f"[/admin/resolve embedding error] {type(exc).__name__}: {exc}",
+              flush=True)
+    try:
+        feedback_store.record(
+            question=record["question"],
+            routed_domain=record.get("routed_domain_or_null") or "",
+            fused_confidence=record.get("fused_confidence"),
+            rating="down",
+            corrected_domain=assigned,
+            embedding=embedding,
+            source="admin",
+        )
+    except Exception as exc:
+        print(f"[/admin/resolve feedback error] {type(exc).__name__}: {exc}",
+              flush=True)
+        raise HTTPException(
+            status_code=500,
+            detail={"error": "escalation resolved but the confirmed "
+                             "example could not be written"})
+    return {
+        "escalation": record,
+        # Null when the embedding failed: the assignment is logged but
+        # taught nothing (same honesty rule as /feedback).
+        "learned_domain": assigned if embedding is not None else None,
+        "confirmed_examples_stored": feedback_store.confirmed_count(),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# ADMIN DOMAIN TOGGLES (additive) — connect/disconnect a domain at runtime.    #
+# Writes only domain_state's JSON; the orchestrator reads enabled-state per    #
+# query, so a toggle takes effect on the next /ask with NO restart. Routing    #
+# math, thresholds and fusion are untouched — a disabled domain simply         #
+# becomes invisible to every routing read point.                               #
+# --------------------------------------------------------------------------- #
+
+import sys as _sys
+
+
+def _domain_kind(d: dict) -> str:
+    """'internal' for RAG specialists (their module has an Azure Search
+    INDEX_NAME), 'external' for adapter-backed domains (e.g. Ayebot)."""
+    mod = _sys.modules.get(d["answer_fn"].__module__)
+    return "internal" if getattr(mod, "INDEX_NAME", None) else "external"
+
+
+@app.get("/admin/domains")
+def admin_domains(admin: dict = Depends(require_admin)):
+    """Every registry domain with its live enabled state and kind."""
+    return {"domains": [
+        {
+            "key": d["key"],
+            "display_name": d["display_name"],
+            "enabled": domain_state.is_enabled(d["key"]),
+            "kind": _domain_kind(d),
+        }
+        for d in DOMAINS
+    ]}
+
+
+class DomainToggleRequest(BaseModel):
+    enabled: bool
+
+
+@app.post("/admin/domains/{key}/toggle")
+def admin_toggle_domain(key: str, req: DomainToggleRequest,
+                        admin: dict = Depends(require_admin)):
+    key = (key or "").strip().lower()
+    if not get_domain(key):
+        raise HTTPException(status_code=404, detail="unknown domain")
+    try:
+        domain_state.set_enabled(key, req.enabled)
+    except Exception as exc:
+        print(f"[/admin/domains toggle error] {type(exc).__name__}: {exc}",
+              flush=True)
+        raise HTTPException(status_code=500,
+                            detail={"error": "could not persist the toggle"})
+    print(f"[domain toggle] {key} -> "
+          f"{'enabled' if req.enabled else 'disabled'} "
+          f"by {admin['username']}", flush=True)
+    return {"key": key, "enabled": domain_state.is_enabled(key)}

@@ -14,6 +14,7 @@ import academics_agent
 import admission_agent
 import ayebot_adapter
 import careers_agent
+import domain_state
 
 DOMAINS = [
     {
@@ -112,3 +113,20 @@ DOMAINS = [
 def get_domain(key: str):
     """Return the descriptor for a key, or None."""
     return next((d for d in DOMAINS if d["key"] == key), None)
+
+
+# ---- enabled-flag view (additive) ---------------------------------------- #
+# The registry above is the full catalogue; these helpers are the LIVE view
+# routing uses. domain_state reads its JSON per call, so connecting or
+# disconnecting a domain takes effect on the next query — no restart.
+
+def active_domains() -> list:
+    """The registry filtered to currently-enabled domains."""
+    return [d for d in DOMAINS if domain_state.is_enabled(d["key"])]
+
+
+def get_active_domain(key: str):
+    """Like get_domain(), but None for a DISABLED domain too — so every
+    routing read point treats a disconnected domain as nonexistent."""
+    d = get_domain(key)
+    return d if d and domain_state.is_enabled(key) else None

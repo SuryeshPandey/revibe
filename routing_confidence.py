@@ -11,6 +11,7 @@ the LLM router's self-reported confidence.
 
 import math
 
+import domain_state
 from domains import DOMAINS
 
 _domain_embeddings = None  # key -> vector, built on first use
@@ -49,4 +50,5 @@ def domain_similarities(question: str, client, deployment: str,
     if q_emb is None:
         q_emb = _embed(client, deployment, question)
     return {key: _cosine(q_emb, emb)
-            for key, emb in _domain_embeddings.items()}
+            for key, emb in _domain_embeddings.items()
+            if domain_state.is_enabled(key)}
