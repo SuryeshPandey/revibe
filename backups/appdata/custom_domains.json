@@ -1,0 +1,21 @@
+[
+  {
+    "key": "ecell",
+    "display_name": "E-Cell & Innovation Centre",
+    "description": "Bennett's Centre for Innovation & Entrepreneurship (CIE, set up with Babson College), startup incubation and the startup ecosystem: the incubated STARTUP PORTFOLIO (startup names, founders, sectors like fintech/ed-tech/clean-tech and what each startup does), startup MENTORS (technical and business mentors and their areas of expertise IN A MENTORING/STARTUP context), SPARK the student E-cell and its events (E-Summit, entrepreneur talks, startup visits, Startup Mahakumbh), and how students get entrepreneurship support: ideation, team formation, market analysis, prototyping, incubation. NOT placements or salary packages (careers), NOT 'who teaches course X' (faculty).",
+    "examples": [
+      "What startups have come out of Bennett's incubator?",
+      "Who are the mentors at the Innovation Centre?",
+      "What is Spark E-cell and what events does it run?",
+      "How does Bennett support students who want to start a startup?",
+      "What does the startup Savart do?"
+    ],
+    "kind": "rag",
+    "rag": {
+      "index_name": "ecell-index"
+    },
+    "external": null,
+    "added_by": "SuryeshBtech",
+    "added_ts": "2026-10-08T05:24:09+0000"
+  }
+]

@@ -104,15 +104,10 @@ FEWSHOT_OVERRIDE_SIM = 0.70
 FEWSHOT_BOOST = 0.10        # added to fused confidence on reinforcement
 FEWSHOT_CONF_CAP = 0.97     # boosted confidence never claims certainty
 
-REQUIRED_ENV = [
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_KEY",
-    "AZURE_OPENAI_CHAT_DEPLOYMENT",
-    "AZURE_OPENAI_EMBED_DEPLOYMENT",
-]
-
+# Provider-switchable (azure | openai | ollama) via llm_provider; the
+# legacy AZURE_OPENAI_*-keyed dict shape is preserved so every existing
+# _load_env()["AZURE_OPENAI_*_DEPLOYMENT"] call site works unchanged.
 _env = None
-_client = None
 
 
 def _load_env() -> dict:
@@ -120,26 +115,18 @@ def _load_env() -> dict:
     if _env is not None:
         return _env
     load_dotenv()
-    missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
-    if missing:
-        print("ERROR: missing required env var(s): " + ", ".join(missing),
-              file=sys.stderr)
+    import llm_provider
+    try:
+        _env = llm_provider.compat_env()
+    except RuntimeError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
-    _env = {n: os.environ[n] for n in REQUIRED_ENV}
     return _env
 
 
 def _openai():
-    global _client
-    if _client is None:
-        from openai import AzureOpenAI
-        env = _load_env()
-        _client = AzureOpenAI(
-            azure_endpoint=env["AZURE_OPENAI_ENDPOINT"],
-            api_key=env["AZURE_OPENAI_KEY"],
-            api_version=OPENAI_API_VERSION,
-        )
-    return _client
+    import llm_provider
+    return llm_provider.client()
 
 
 # --------------------------------------------------------------------------- #
@@ -1287,9 +1274,10 @@ def _answer_impl(question: str, context: dict = None) -> dict:
     else:
         routing = classify(route_question)
         llm_conf = routing["confidence"]
+        import llm_provider
         trace.append(_trace_step(
             "Classify domain (LLM)",
-            f"GPT-4.1-mini router → {routing['domain']} "
+            f"{llm_provider.chat_model()} router → {routing['domain']} "
             f"(confidence {llm_conf:.2f})",
             {"domain": routing["domain"], "llm_confidence": llm_conf,
              "candidates": routing["candidates"],

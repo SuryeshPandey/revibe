@@ -24,3 +24,12 @@ data/domain_state/
 
 # Runtime admin-added custom domains (local-dev fallback)
 data/custom_domains/
+
+# Teardown backups: local-only holds password hashes; blob/ is byte-identical
+# to the repo's data/ dirs (verified) so it isn't duplicated into git
+backups/local-only/
+backups/blob/
+
+# Local search index (built artifact: Chroma binaries + chunk jsonl; rebuild
+# anytime with build_local_index.py from the committed backups/search/)
+data/local_index/

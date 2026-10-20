@@ -35,58 +35,14 @@ SYSTEM_PROMPT = (
     "only in the provided sources."
 )
 
-REQUIRED_ENV = [
-    "AZURE_SEARCH_ENDPOINT",
-    "AZURE_SEARCH_ADMIN_KEY",
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_KEY",
-    "AZURE_OPENAI_EMBED_DEPLOYMENT",
-    "AZURE_OPENAI_CHAT_DEPLOYMENT",
-]
-
-# --------------------------------------------------------------------------- #
-# Lazy singletons (built once, reused across questions)                        #
-# --------------------------------------------------------------------------- #
-
-_env = None
-_search_client = None
-_openai_client = None
+# Provider-switchable: llm_provider picks azure/openai/ollama for chat +
+# embeddings, search_backend picks azure/local for retrieval. Validation
+# of the needed env vars lives in those modules.
 
 
 def _load_env() -> dict:
-    global _env
-    if _env is not None:
-        return _env
     load_dotenv()
-    missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
-    if missing:
-        print("ERROR: missing required env var(s): " + ", ".join(missing),
-              file=sys.stderr)
-        sys.exit(1)
-    _env = {n: os.environ[n] for n in REQUIRED_ENV}
-    return _env
-
-
-def _clients():
-    global _search_client, _openai_client
-    if _search_client is not None:
-        return _search_client, _openai_client
-    env = _load_env()
-    from azure.core.credentials import AzureKeyCredential
-    from azure.search.documents import SearchClient
-    from openai import AzureOpenAI
-
-    _search_client = SearchClient(
-        endpoint=env["AZURE_SEARCH_ENDPOINT"],
-        index_name=INDEX_NAME,
-        credential=AzureKeyCredential(env["AZURE_SEARCH_ADMIN_KEY"]),
-    )
-    _openai_client = AzureOpenAI(
-        azure_endpoint=env["AZURE_OPENAI_ENDPOINT"],
-        api_key=env["AZURE_OPENAI_KEY"],
-        api_version=OPENAI_API_VERSION,
-    )
-    return _search_client, _openai_client
+    return {}
 
 
 # --------------------------------------------------------------------------- #
@@ -95,8 +51,9 @@ def _clients():
 
 def answer_question(question: str) -> dict:
     """Embed -> hybrid search -> grounded chat answer with citations."""
-    env = _load_env()
-    search_client, openai_client = _clients()
+    import llm_provider
+    import search_backend
+    openai_client = llm_provider.client()
     # Only openai API errors (incl. Azure content-filter 400s) are caught and
     # turned into a graceful result; unrelated bugs still raise.
     from openai import OpenAIError
@@ -104,7 +61,7 @@ def answer_question(question: str) -> dict:
     # 1. Embed the question.
     try:
         embedding = openai_client.embeddings.create(
-            model=env["AZURE_OPENAI_EMBED_DEPLOYMENT"],
+            model=llm_provider.embed_model(),
             input=question,
         ).data[0].embedding
     except OpenAIError as exc:
@@ -113,17 +70,15 @@ def answer_question(question: str) -> dict:
         return {"answer": "I can't help with that request.",
                 "sources": [], "chunks_retrieved": 0}
 
-    # 2. Hybrid search: text query (BM25) + vector query in one call.
-    from azure.search.documents.models import VectorizedQuery
-    vector_query = VectorizedQuery(
-        vector=embedding, k_nearest_neighbors=TOP_K, fields="content_vector")
-    results = search_client.search(
-        search_text=question,                 # keyword / BM25 half
-        vector_queries=[vector_query],         # semantic half
-        select=["content", "source_url", "title", "doc_type"],
-        top=TOP_K,
-    )
-    chunks = list(results)[:TOP_K]
+    # 2. Hybrid search (BM25 keyword + vector), Azure or local.
+    try:
+        chunks = search_backend.search(INDEX_NAME, question, embedding, TOP_K)
+    except Exception as exc:
+        print(f"[search error: {type(exc).__name__}: {str(exc)[:160]}]",
+              file=sys.stderr)
+        return {"answer": "I can't reach the knowledge index right now — "
+                          "please try again later.",
+                "sources": [], "chunks_retrieved": 0}
 
     # 3. Build numbered, source-tagged context.
     context_parts = []
@@ -147,7 +102,7 @@ def answer_question(question: str) -> dict:
     )
     try:
         completion = openai_client.chat.completions.create(
-            model=env["AZURE_OPENAI_CHAT_DEPLOYMENT"],
+            model=llm_provider.chat_model(),
             temperature=0,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},

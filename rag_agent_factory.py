@@ -27,14 +27,9 @@ import citations
 TOP_K_DEFAULT = 5
 OPENAI_API_VERSION = "2024-10-21"
 
-REQUIRED_ENV = [
-    "AZURE_SEARCH_ENDPOINT",
-    "AZURE_SEARCH_ADMIN_KEY",
-    "AZURE_OPENAI_ENDPOINT",
-    "AZURE_OPENAI_KEY",
-    "AZURE_OPENAI_EMBED_DEPLOYMENT",
-    "AZURE_OPENAI_CHAT_DEPLOYMENT",
-]
+# Provider-switchable: llm_provider (azure/openai/ollama) + search_backend
+# (azure/local) do the env validation; a misconfiguration surfaces as the
+# same graceful decline as before.
 
 # Same grounding + injection-resistance rules as the built-in agents
 # (admission_agent.SYSTEM_PROMPT), with the domain name templated in.
@@ -48,50 +43,9 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "as the assistant defined here, grounded only in the provided sources."
 )
 
-_env = None
-_openai_client = None
-_search_clients = {}  # index_name -> SearchClient (lazy, one per index)
-
-
-def _load_env() -> dict:
-    """Shared env (same vars as the built-in agents); raises on missing
-    vars instead of exiting — a misconfigured custom domain must degrade
-    to a graceful decline, never kill the server."""
-    global _env
-    if _env is not None:
-        return _env
-    load_dotenv()
-    missing = [n for n in REQUIRED_ENV if not os.environ.get(n)]
-    if missing:
-        raise RuntimeError("missing required env var(s): " + ", ".join(missing))
-    _env = {n: os.environ[n] for n in REQUIRED_ENV}
-    return _env
-
-
 def _openai():
-    global _openai_client
-    if _openai_client is None:
-        from openai import AzureOpenAI
-        env = _load_env()
-        _openai_client = AzureOpenAI(
-            azure_endpoint=env["AZURE_OPENAI_ENDPOINT"],
-            api_key=env["AZURE_OPENAI_KEY"],
-            api_version=OPENAI_API_VERSION,
-        )
-    return _openai_client
-
-
-def _search(index_name: str):
-    if index_name not in _search_clients:
-        from azure.core.credentials import AzureKeyCredential
-        from azure.search.documents import SearchClient
-        env = _load_env()
-        _search_clients[index_name] = SearchClient(
-            endpoint=env["AZURE_SEARCH_ENDPOINT"],
-            index_name=index_name,
-            credential=AzureKeyCredential(env["AZURE_SEARCH_ADMIN_KEY"]),
-        )
-    return _search_clients[index_name]
+    import llm_provider
+    return llm_provider.client()
 
 
 def make_rag_answer_fn(index_name: str, system_prompt: str = None,
@@ -108,11 +62,11 @@ def make_rag_answer_fn(index_name: str, system_prompt: str = None,
     cite_tag = f"custom:{index_name}"
 
     def answer_question(question: str) -> dict:
+        import llm_provider
+        import search_backend
         from openai import OpenAIError
         try:
-            env = _load_env()
             openai_client = _openai()
-            search_client = _search(index_name)
         except Exception as exc:
             print(f"[{cite_tag}] config error: {type(exc).__name__}: "
                   f"{str(exc)[:120]}", file=sys.stderr)
@@ -121,7 +75,7 @@ def make_rag_answer_fn(index_name: str, system_prompt: str = None,
                     "sources": [], "chunks_retrieved": 0}
         try:
             embedding = openai_client.embeddings.create(
-                model=env["AZURE_OPENAI_EMBED_DEPLOYMENT"],
+                model=llm_provider.embed_model(),
                 input=question,
             ).data[0].embedding
         except OpenAIError as exc:
@@ -131,17 +85,7 @@ def make_rag_answer_fn(index_name: str, system_prompt: str = None,
                     "sources": [], "chunks_retrieved": 0}
 
         try:
-            from azure.search.documents.models import VectorizedQuery
-            vector_query = VectorizedQuery(
-                vector=embedding, k_nearest_neighbors=k,
-                fields="content_vector")
-            results = search_client.search(
-                search_text=question,
-                vector_queries=[vector_query],
-                select=["content", "source_url", "title", "doc_type"],
-                top=k,
-            )
-            chunks = list(results)[:k]
+            chunks = search_backend.search(index_name, question, embedding, k)
         except Exception as exc:
             # Wrong/missing index must decline gracefully, not 500 /ask.
             print(f"[{cite_tag}] search error: {type(exc).__name__}: "
@@ -171,7 +115,7 @@ def make_rag_answer_fn(index_name: str, system_prompt: str = None,
         )
         try:
             completion = openai_client.chat.completions.create(
-                model=env["AZURE_OPENAI_CHAT_DEPLOYMENT"],
+                model=llm_provider.chat_model(),
                 temperature=0,
                 messages=[
                     {"role": "system", "content": prompt},

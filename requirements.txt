@@ -30,3 +30,9 @@ uvicorn>=0.29
 #   pip install bcrypt PyJWT
 bcrypt>=4.1
 PyJWT>=2.8
+
+# Local (₹0 / no-Azure) mode: Chroma vector store + BM25 keyword search
+# (search_backend.py local path, built by build_local_index.py). Chat +
+# embeddings then come from Ollama (or an OPENAI_API_KEY) via llm_provider.
+chromadb>=0.5
+rank-bm25>=0.2

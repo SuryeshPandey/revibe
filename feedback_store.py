@@ -140,6 +140,10 @@ def best_match(q_emb):
         examples = list(_confirmed.values())
     best = None
     for ex in examples:
+        # Examples embedded with a different model (e.g. Azure-era 1536-dim
+        # vs local nomic 768-dim) are incomparable — skip, never fake a sim.
+        if len(ex["embedding"]) != len(q_emb):
+            continue
         sim = _cosine(q_emb, ex["embedding"])
         if best is None or sim > best["similarity"]:
             best = {"question": ex["question"], "domain": ex["domain"],
