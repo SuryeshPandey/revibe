@@ -1,7 +1,7 @@
 {
   "_note": "END-TO-END RESOLUTION EVAL SET v2 — UNVERIFIED until Suryesh signs off. 60 questions, 20 each for admission / careers / academics. Faculty Lookup (external Ayebot bot) is deliberately NOT scored here. Every expected_answer was drafted directly from the named source_ref (grounded data file lines or academics_inventory.csv rows) — none from memory. Entries with needs_human=true have expected_answer intentionally left blank because no grounded source was found; do NOT fill them by guessing. Entries with a non-null followup are intentionally ambiguous: the eval sends the followup as a second turn if (and only if) the first response is a CLARIFY; every followup needs human confirmation.",
   "_correction_note": "2026-10-07 key correction: Suryesh manually verified the system's live answers against Bennett's pages by following Revibe's citations. Where the DRAFT key disagreed with a verified-correct system answer (stale md figures) or was over-specified beyond what the question asks, the expected_answer was corrected to verified ground truth. Honest misses (adm-12, adm-14, aca-07, aca-19) were deliberately left failing. Entries with expected_behavior='graceful_decline_or_answer' accept either the verified fact or an honest sourced decline with a pointer — an invented number still fails.",
-  "version": "draft3-2026-10-07-key-corrected-pruned-2026-10-08",
+  "version": "draft3-2026-10-07-key-corrected-pruned-2026-10-08-plus2-2026-10-08",
   "cases": [
     {
       "id": "adm-01",
@@ -445,6 +445,24 @@
       "source_ref": "data/academics/Hostel-Sports-Refund-Policy-for-Returning-Students-AY-2025-26.md lines 28-47; academics_inventory.csv row 12",
       "needs_human": false,
       "followup": null
+    },
+    {
+      "id": "adm-26",
+      "domain_expected": "admission",
+      "question": "What merit scholarship can I get for B.Tech CSE with a 96% Class XII score?",
+      "expected_answer": "A 50% merit scholarship — for B.Tech (Computer Science Engineering), the 50% scholarship band requires Class XII best-of-3 (Physics & Maths compulsory) >= 95, which a 96% score meets.",
+      "source_ref": "data/admission/admission__scholarships.md lines 30-38 (B.Tech CSE scholarship table) — followup added 2026-10-08: re-added after earlier clarify-terminal removal; a real student would disambiguate",
+      "needs_human": false,
+      "followup": "I mean the merit scholarship for getting admission to B.Tech CSE"
+    },
+    {
+      "id": "aca-22",
+      "domain_expected": "academics",
+      "question": "How much can I earn under the Earn While You Learn program, and how many hours can I work?",
+      "expected_answer": "Interns earn a stipend of Rs 100 per hour, capped at Rs 8,000 per month, based on attendance. Working hours are a minimum of 2 and maximum of 4 hours per day, 5 days a week — i.e. 40 to 80 hours per month (on-site hours only).",
+      "source_ref": "data/academics/Earn-While-YOu-Learn-Policy.md lines 84 (working hours) and 90 (stipend) — followup added 2026-10-08: re-added after earlier clarify-terminal removal (routing gap)",
+      "needs_human": false,
+      "followup": "I mean the university's Earn While You Learn internship scheme"
     }
   ],
   "_removal_note": "11 cases removed 2026-10-08 — see removed_questions.json; N is no longer 20/20/20"
