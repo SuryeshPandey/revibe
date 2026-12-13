@@ -16,13 +16,9 @@ A single campus/enterprise assistant that **detects a query's intent, routes it 
 
 ## 🎥 Demo
 
-[▶️ **Watch the demo video**](REPLACE_WITH_DRIVE_LINK)
+[▶️ **Watch the demo video**](https://drive.google.com/file/d/1N4nGFIe9X7IJXYEMVz6ybHgGsZmqybU-/view?usp=sharing)
 
 > _The demo walks through intent routing, grounded answers with citations, the faculty lookup via Ayebot, and the login-gated feedback that teaches the router live._
-
-<!-- NOTE: the recorded demo (revibe_demo.mp4, ~106 MB) exceeds GitHub's 100 MB
-     file limit, so it is NOT committed to the repo. Upload it to Google Drive
-     (share: "anyone with the link"), then replace REPLACE_WITH_DRIVE_LINK above. -->
 
 ---
 
