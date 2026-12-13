@@ -16,7 +16,7 @@ A single campus/enterprise assistant that **detects a query's intent, routes it 
 
 ## 🎥 Demo
 
-[▶️ **Watch the demo video**](https://drive.google.com/file/d/1N4nGFIe9X7IJXYEMVz6ybHgGsZmqybU-/view?usp=sharing)
+[▶️ **Watch the demo video**](https://drive.google.com/file/d/1Nh6Qre_ma1H0Ermulz8zewkv1aDaWPL6/view?usp=sharing)
 
 > _The demo walks through intent routing, grounded answers with citations, the faculty lookup via Ayebot, and the login-gated feedback that teaches the router live._
 
